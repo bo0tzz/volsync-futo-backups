@@ -35,8 +35,7 @@ type Facts struct {
 	NewRepositoriesHeldOff bool
 	// RotationStopped, if set, is why the endpoint mustn't be rotated at all.
 	RotationStopped *Refusal
-	// RotationLimited, if set, is why rotating away from a credential that probes showed to be wrong isn't
-	// allowed yet. A Secret without a credential for the endpoint gets one regardless.
+	// RotationLimited, if set, is why the endpoint can't be rotated yet.
 	RotationLimited *Refusal
 }
 
@@ -158,10 +157,8 @@ func Decide(f Facts) Action {
 	if f.All == nil {
 		return Action{Kind: NeedAll}
 	}
-	for _, endpoint := range f.Endpoints {
-		if !slices.ContainsFunc(f.All, func(r futo.Repository) bool { return r.ID == endpoint.RepositoryID }) {
-			return refuse(ReasonIncompleteListing, "the repository list leaves out repository %s of endpoint %q, so it can't show that no other repository is named %q", endpoint.RepositoryID, endpoint.Name, f.Name)
-		}
+	if gap := incomplete(f); gap != "" {
+		return refuse(ReasonIncompleteListing, "the repository list %s, so it can't show which repositories are named %q", gap, f.Name)
 	}
 	named := 0
 	for _, repo := range f.All {
@@ -183,6 +180,29 @@ func Decide(f Facts) Action {
 		return refuse(ReasonCreatePending, "an earlier create for %q may still be running", f.Name)
 	}
 	return Action{Kind: Create}
+}
+
+// incomplete says how f.All may be missing what FUTO Backups failed to return, or "". The standalone lists
+// everything it got from FUTO Backups, or nothing from it and its own backups from its database as offline.
+// Every attachable repository and every endpoint's repository is in FUTO Backups.
+func incomplete(f Facts) string {
+	listed := func(id string) bool {
+		return slices.ContainsFunc(f.All, func(r futo.Repository) bool { return r.ID == id })
+	}
+	if i := slices.IndexFunc(f.All, func(r futo.Repository) bool { return r.Offline }); i >= 0 {
+		return fmt.Sprintf("has repository %s only from the standalone's database", f.All[i].ID)
+	}
+	for _, endpoint := range f.Endpoints {
+		if !listed(endpoint.RepositoryID) {
+			return fmt.Sprintf("leaves out repository %s of endpoint %q", endpoint.RepositoryID, endpoint.Name)
+		}
+	}
+	for _, repo := range f.Attachable {
+		if !listed(repo.ID) {
+			return fmt.Sprintf("leaves out attachable repository %s", repo.ID)
+		}
+	}
+	return ""
 }
 
 func attach(f Facts, repo futo.Repository) Action {
@@ -211,8 +231,7 @@ func decideExisting(f Facts, endpoint futo.Endpoint, pinned string) Action {
 	if f.RotationStopped != nil {
 		return Action{Kind: Refuse, Refusal: f.RotationStopped}
 	}
-	heldWrong := f.Held != nil && f.Held.EndpointID == endpoint.ID && f.Held.Wrong
-	if heldWrong && f.RotationLimited != nil {
+	if f.RotationLimited != nil {
 		return Action{Kind: Refuse, Refusal: f.RotationLimited}
 	}
 	return Action{Kind: Rotate, Endpoint: endpoint}

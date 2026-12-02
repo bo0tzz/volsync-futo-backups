@@ -47,6 +47,9 @@ type Repository struct {
 	ID         string
 	Name       string
 	AppendOnly bool
+	// Offline, from ListRepositories, means the standalone lists the repository from its own database because
+	// it couldn't find it in FUTO Backups, so its name may be out of date.
+	Offline bool
 }
 
 // Credential is an endpoint and its secret, which the standalone returns only once.
@@ -152,15 +155,21 @@ func (c *Client) ListAttachableRepositories(ctx context.Context) ([]Repository, 
 	return repos, nil
 }
 
-// ListRepositories lists repositories in the account, including those already served by an endpoint. The
-// standalone leaves out what it fails to fetch from FUTO Backups, so a repository missing from the answer
-// proves nothing on its own. IDs of repositories the instance backs up to are its own, not the account's.
+// ListRepositories lists repositories in the account, including those already served by an endpoint. When
+// the standalone fails to fetch them from FUTO Backups, it leaves them out, and lists those it backs up to
+// from its own database as offline. IDs of repositories the instance backs up to are its own, not the
+// account's.
 func (c *Client) ListRepositories(ctx context.Context) ([]Repository, error) {
 	var resp struct {
 		Repositories *[]struct {
-			ID   *string `json:"id"`
-			Name *string `json:"name"`
-			Worm *bool   `json:"worm"`
+			ID       *string `json:"id"`
+			Name     *string `json:"name"`
+			Worm     *bool   `json:"worm"`
+			Backends *struct {
+				Primary *struct {
+					Online *bool `json:"online"`
+				} `json:"primary"`
+			} `json:"backends"`
 		} `json:"repositories"`
 	}
 	if err := c.do(ctx, http.MethodGet, "/api/futo-backups/repository", nil, http.StatusOK, &resp); err != nil {
@@ -171,10 +180,10 @@ func (c *Client) ListRepositories(ctx context.Context) ([]Repository, error) {
 	}
 	repos := make([]Repository, 0, len(*resp.Repositories))
 	for i, r := range *resp.Repositories {
-		if r.ID == nil || *r.ID == "" || r.Name == nil || r.Worm == nil {
-			return nil, fmt.Errorf("repositories[%d]: %w", i, missing("id, name or worm"))
+		if r.ID == nil || *r.ID == "" || r.Name == nil || r.Worm == nil || r.Backends == nil || r.Backends.Primary == nil || r.Backends.Primary.Online == nil {
+			return nil, fmt.Errorf("repositories[%d]: %w", i, missing("id, name, worm or backends.primary.online"))
 		}
-		repos = append(repos, Repository{ID: *r.ID, Name: *r.Name, AppendOnly: *r.Worm})
+		repos = append(repos, Repository{ID: *r.ID, Name: *r.Name, AppendOnly: *r.Worm, Offline: !*r.Backends.Primary.Online})
 	}
 	return repos, nil
 }

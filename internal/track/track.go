@@ -20,7 +20,7 @@ const (
 	ConfirmAfter = time.Minute
 	// ConfirmProbes is how many rejections, at least, make a credential count as wrong.
 	ConfirmProbes = 3
-	// RotationInterval is the least time between rotations away from credentials shown to be wrong.
+	// RotationInterval is the least time between rotations of an endpoint.
 	RotationInterval = time.Hour
 	// CreateHoldOff is how long after a create with an unknown outcome no other create for that name is made.
 	CreateHoldOff = 10 * time.Minute
@@ -144,7 +144,7 @@ func (t *Tracker) RotationStopped(endpointID string) *decide.Refusal {
 	}
 }
 
-// RotationLimited returns why the endpoint can't be rotated away from a wrong credential yet, or nil.
+// RotationLimited returns why the endpoint can't be rotated yet, or nil.
 func (t *Tracker) RotationLimited(endpointID string) *decide.Refusal {
 	t.mu.Lock()
 	defer t.mu.Unlock()

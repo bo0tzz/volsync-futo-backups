@@ -103,7 +103,7 @@ func TestRepositoryListings(t *testing.T) {
 	if _, err := client.ListAttachableRepositories(ctx); !futo.HasStatus(err, http.StatusBadGateway) {
 		t.Errorf("attachable with the cloud down: %v", err)
 	}
-	if all, err := client.ListRepositories(ctx); err != nil || len(all) != 1 || all[0].Name != "own" {
+	if all, err := client.ListRepositories(ctx); err != nil || len(all) != 1 || all[0].Name != "own" || !all[0].Offline {
 		t.Errorf("all with the cloud down = %+v, %v; the standalone leaves out what it can't fetch", all, err)
 	}
 }
@@ -135,6 +135,17 @@ func TestStrictDecoding(t *testing.T) {
 	})
 	if _, err := client.ListEndpoints(ctx); err == nil {
 		t.Error("an endpoint without repositoryId decoded")
+	}
+
+	server.Set(func(s *futotest.Server) {
+		s.Intercept = func(w http.ResponseWriter, r *http.Request) bool {
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"repositories":[{"id":"x","name":"n","worm":false}]}`))
+			return true
+		}
+	})
+	if _, err := client.ListRepositories(ctx); err == nil {
+		t.Error("a repository without backends.primary.online decoded")
 	}
 }
 

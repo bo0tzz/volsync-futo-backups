@@ -295,7 +295,8 @@ func (s *Server) listRepositories(w http.ResponseWriter) {
 		}
 		repos = append(repos, map[string]any{
 			"id": r.ID, "name": r.Name, "worm": r.AppendOnly, "siteCode": nil, "storageClusterCode": nil,
-			"metrics": map[string]any{"sizeBytes": 0},
+			"metrics":  map[string]any{"sizeBytes": 0},
+			"backends": map[string]any{"primary": map[string]any{"id": "cloud", "type": "yucca", "online": !s.CloudDown}, "secondary": []any{}},
 		})
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"repositories": repos})

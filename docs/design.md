@@ -24,7 +24,7 @@ to the account the instance was connected to when it was created, and stops work
 |---|---|
 | `GET /api/futo-backups/onboarding` | Whether the instance `requiresAuthentication`, which is only false before it's connected or with `YUCCA_DISABLE_AUTH=true` |
 | `GET /api/futo-backups/restic-endpoint` | Lists endpoints (`id`, `name`, `repositoryId`, `appendOnly`), whether endpoints are `enabled`, the `port` the listener bound inside the container, and the `publicUrl` if one is configured |
-| `GET /api/futo-backups/repository` | Lists every repository in the account, including those already served by an endpoint. Errors reaching FUTO Backups are logged and left out of the answer, so only what it does list can be relied on |
+| `GET /api/futo-backups/repository` | Lists every repository in the account, including those already served by an endpoint. When FUTO Backups can't be reached, the error is logged and the answer has only the instance's own backups, from its database and marked offline (`backends.primary.online: false`) |
 | `GET /api/futo-backups/restic-endpoint/repositories` | Lists repositories in the account an endpoint can serve, with their `appendOnly`: everything except repositories this instance already serves and the instance's own backups. Fails with 502 when FUTO Backups can't be reached |
 | `POST /api/futo-backups/restic-endpoint` | Creates an endpoint with `name`, serving a new repository of that name, or `repositoryId`. Returns the endpoint and its secret. 409 if the name is taken, or if the repository is already served by another endpoint |
 | `POST /api/futo-backups/restic-endpoint/{id}/secret` | Rotates the secret. The old one stops working immediately. 503 if the change was saved but the listener couldn't be updated |
@@ -139,17 +139,17 @@ standalone's Service queue every managed Secret.
         (see [Checking a credential](#checking-a-credential)).
       - Otherwise, if another managed Secret holds a credential for the same endpoint ID that isn't known to
         be wrong, copy it.
-      - Otherwise, rotate, unless rotation is stopped for the endpoint, or the Secret's credential was
-        shown to be wrong and the endpoint was rotated less than an hour ago (see
-        [Checking a credential](#checking-a-credential)).
+      - Otherwise, rotate, unless rotation is stopped for the endpoint or it was rotated less than an hour
+        ago (see [Checking a credential](#checking-a-credential)).
    2. **An endpoint serves the pinned repository under another name**: refuse.
    3. **List the attachable repositories.** If the repository ID is pinned, create the endpoint for that
       repository; if it isn't listed, refuse. A pinned repository is never replaced. Unpinned, two or more
       with the endpoint's name: refuse. None, and only ReplicationDestinations name the Secret: refuse, as
       a restore never starts from a blank repository.
-   4. **List every repository** (`GET /repository`). The standalone leaves out what it fails to fetch, so
-      the list only counts if it includes the repository of every endpoint; otherwise refuse. A repository
-      already served by an endpoint is only in this list.
+   4. **List every repository** (`GET /repository`). A repository already served by an endpoint is only in
+      this list. The standalone answers without what it fails to fetch from FUTO Backups, so the list only
+      counts if no repository in it is offline and it includes every attachable repository and the
+      repository of every endpoint; otherwise refuse.
    5. **One attachable repository has the name**: create the endpoint for it, if it's the only repository
       with that name in the full list. Otherwise refuse.
    6. **None has the name**: if any repository in the full list has it, refuse, because it exists but
@@ -234,10 +234,10 @@ without the header.
 
 Repeated 401s can also mean the restic URL leads to a different listener than the API, or a standalone
 replica has stopped following changes. Rotating can't fix either, so rotations are bounded. The operator
-rotates an endpoint away from a wrong credential at most once an hour; a Secret without a credential for
-the endpoint still gets one. If the credential a rotation produced is itself shown to be wrong, it stops
-rotating that endpoint for any reason, refuses, and leaves it to a human; restarting the operator clears
-that.
+rotates an endpoint at most once an hour, also when a Secret has no credential for it, so two things
+fighting over a Secret can't rotate in a loop. If the credential a rotation produced is itself shown to be
+wrong, it stops rotating that endpoint, refuses, and leaves it to a human; restarting the operator clears
+that. Neither limit survives a restart, so a crash-looping operator can rotate once per start.
 
 ## Configuration
 

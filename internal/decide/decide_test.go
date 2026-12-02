@@ -41,8 +41,10 @@ func TestDecide(t *testing.T) {
 		{name: "don't copy a shared credential for another endpoint ID", facts: Facts{Endpoints: []futo.Endpoint{ours}, Shared: &Credential{EndpointID: "old"}}, kind: Rotate},
 
 		{name: "limited: no rotation away from a wrong credential", facts: Facts{Endpoints: []futo.Endpoint{ours}, Held: &Credential{EndpointID: "e1", Wrong: true}, RotationLimited: limited}, kind: Refuse, reason: "RotationLimited"},
-		{name: "limited: a Secret without a credential still gets one", facts: Facts{Endpoints: []futo.Endpoint{ours}, RotationLimited: limited}, kind: Rotate},
-		{name: "limited: a credential for an old endpoint ID is replaced", facts: Facts{Endpoints: []futo.Endpoint{ours}, Held: &Credential{EndpointID: "old"}, RotationLimited: limited}, kind: Rotate},
+		{name: "limited: no rotation for a Secret without a credential", facts: Facts{Endpoints: []futo.Endpoint{ours}, RotationLimited: limited}, kind: Refuse, reason: "RotationLimited"},
+		{name: "limited: no rotation away from an old endpoint ID", facts: Facts{Endpoints: []futo.Endpoint{ours}, Held: &Credential{EndpointID: "old"}, RotationLimited: limited}, kind: Refuse, reason: "RotationLimited"},
+		{name: "limited: a working credential is kept", facts: Facts{Endpoints: []futo.Endpoint{ours}, Held: &Credential{EndpointID: "e1"}, RotationLimited: limited}, kind: Keep},
+		{name: "limited: a shared credential is copied", facts: Facts{Endpoints: []futo.Endpoint{ours}, Shared: &Credential{EndpointID: "e1", Secret: "s"}, RotationLimited: limited}, kind: Copy},
 		{name: "stopped: no rotation at all", facts: Facts{Endpoints: []futo.Endpoint{ours}, RotationStopped: stopped}, kind: Refuse, reason: "RotationStopped"},
 		{name: "stopped: no rotation away from an old endpoint ID", facts: Facts{Endpoints: []futo.Endpoint{ours}, Held: &Credential{EndpointID: "old"}, RotationStopped: stopped}, kind: Refuse, reason: "RotationStopped"},
 		{name: "stopped: a working credential is kept", facts: Facts{Endpoints: []futo.Endpoint{ours}, Held: &Credential{EndpointID: "e1"}, RotationStopped: stopped}, kind: Keep},
@@ -81,7 +83,7 @@ func TestDecide(t *testing.T) {
 
 		{name: "restore-only never creates", facts: Facts{Attachable: unrelated, All: unrelated}, kind: Refuse, reason: ReasonRestoreOnly},
 		{name: "create needs the full list", facts: Facts{HasSource: true, Attachable: unrelated}, kind: NeedAll},
-		{name: "a served repository with the name vetoes create", facts: Facts{HasSource: true, Endpoints: []futo.Endpoint{other}, Attachable: unrelated, All: []futo.Repository{{ID: "r2", Name: name}}}, kind: Refuse, reason: ReasonNameTaken},
+		{name: "a served repository with the name vetoes create", facts: Facts{HasSource: true, Endpoints: []futo.Endpoint{other}, Attachable: unrelated, All: append([]futo.Repository{{ID: "r2", Name: name}}, unrelated...)}, kind: Refuse, reason: ReasonNameTaken},
 		{
 			name:  "a listing without an endpoint's repository can't show the name is free",
 			facts: Facts{HasSource: true, Endpoints: []futo.Endpoint{other}, Attachable: unrelated, All: unrelated},
@@ -92,6 +94,22 @@ func TestDecide(t *testing.T) {
 			facts: Facts{HasSource: true, Endpoints: []futo.Endpoint{other}, Attachable: attach7, All: []futo.Repository{{ID: "r7", Name: name}}},
 			kind:  Refuse, reason: ReasonIncompleteListing,
 		},
+		{
+			name:  "an offline repository means the cloud didn't answer, so attaching by name is refused",
+			facts: Facts{HasSource: true, Attachable: attach7, All: []futo.Repository{{ID: "l1", Name: "own", Offline: true}, {ID: "r7", Name: name}}},
+			kind:  Refuse, reason: ReasonIncompleteListing,
+		},
+		{
+			name:  "an offline repository means the cloud didn't answer, so creating is refused",
+			facts: Facts{HasSource: true, Attachable: empty, All: []futo.Repository{{ID: "l1", Name: "own", Offline: true}}},
+			kind:  Refuse, reason: ReasonIncompleteListing,
+		},
+		{
+			name:  "a listing without the attachable repository can't show it's the only one with the name",
+			facts: Facts{HasSource: true, Attachable: attach7, All: []futo.Repository{{ID: "l1", Name: name}}},
+			kind:  Refuse, reason: ReasonIncompleteListing,
+		},
+		{name: "an empty listing is complete when nothing is attachable or served", facts: Facts{HasSource: true, Attachable: empty, All: empty}, kind: Create},
 		{name: "create held off", facts: Facts{HasSource: true, CreateHeldOff: true, Attachable: empty, All: empty}, kind: Refuse, reason: ReasonCreatePending},
 		{name: "create held off at startup", facts: Facts{HasSource: true, NewRepositoriesHeldOff: true, Attachable: empty, All: empty}, kind: Refuse, reason: ReasonCreatePending},
 		{name: "create", facts: Facts{HasSource: true, Attachable: unrelated, All: unrelated}, kind: Create},
@@ -117,10 +135,14 @@ func TestDecide(t *testing.T) {
 // TestNeverCreatesWithoutACompleteLook walks combinations of the facts and checks the invariant that a create
 // only follows a complete look at the account.
 func TestNeverCreatesWithoutACompleteLook(t *testing.T) {
-	for mask := range 1 << 8 {
+	creates := 0
+	for mask := range 1 << 10 {
 		f := Facts{Name: name, HasSource: mask&1 != 0, CreateHeldOff: mask&2 != 0, NewRepositoriesHeldOff: mask&128 != 0}
 		if mask&4 != 0 {
 			f.Attachable = empty
+		}
+		if mask&512 != 0 {
+			f.Attachable = unrelated
 		}
 		if mask&8 != 0 {
 			f.All = empty
@@ -132,18 +154,43 @@ func TestNeverCreatesWithoutACompleteLook(t *testing.T) {
 			f.Endpoints = []futo.Endpoint{other}
 		}
 		if mask&64 != 0 && f.All != nil {
-			f.All = []futo.Repository{{ID: "r2", Name: "laptop"}}
+			f.All = append(f.All, futo.Repository{ID: "r2", Name: "laptop"})
 		}
-		got := Decide(f)
-		if got.Kind != Create {
-			continue
+		if mask&256 != 0 && f.All != nil {
+			f.All = append(f.All, futo.Repository{ID: "l1", Name: "own", Offline: true})
 		}
-		complete := f.All != nil
-		for _, e := range f.Endpoints {
-			complete = complete && len(f.All) > 0 && f.All[0].ID == e.RepositoryID
-		}
-		if f.Attachable == nil || !complete || !f.HasSource || f.CreateHeldOff || f.NewRepositoriesHeldOff || f.RecordedRepository != "" {
-			t.Errorf("Decide(%+v) = Create", f)
+		if got := Decide(f); got.Kind == Create {
+			creates++
+			if !completeLook(f) {
+				t.Errorf("Decide(%+v) = Create", f)
+			}
 		}
 	}
+	if creates == 0 {
+		t.Fatal("no combination creates, so the walk proves nothing")
+	}
+}
+
+func completeLook(f Facts) bool {
+	if f.Attachable == nil || f.All == nil || !f.HasSource || f.CreateHeldOff || f.NewRepositoriesHeldOff || f.RecordedRepository != "" {
+		return false
+	}
+	ids := map[string]bool{}
+	for _, r := range f.All {
+		if r.Offline {
+			return false
+		}
+		ids[r.ID] = true
+	}
+	for _, e := range f.Endpoints {
+		if !ids[e.RepositoryID] {
+			return false
+		}
+	}
+	for _, r := range f.Attachable {
+		if !ids[r.ID] {
+			return false
+		}
+	}
+	return true
 }
