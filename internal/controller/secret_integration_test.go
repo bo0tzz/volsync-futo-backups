@@ -224,8 +224,9 @@ func TestRepairsEditedSecret(t *testing.T) {
 
 func TestTwoSourcesAreRefused(t *testing.T) {
 	ns := newNamespace(t)
+	// The operator sees both sources at once, or it would rightly give the first one a repository.
+	create(t, source(ns, "two", "app-restic", nil))
 	create(t, source(ns, "one", "app-restic", optIn(nil)))
-	create(t, source(ns, "two", "app-restic", optIn(nil)))
 
 	eventually(t, func() error { return hasEvent(ns, "one", "MultipleSources") })
 	consistently(t, func() error {
