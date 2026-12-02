@@ -87,14 +87,19 @@ func TestDecide(t *testing.T) {
 		{name: "create needs the full list", facts: Facts{HasSource: true, Attachable: unrelated}, kind: NeedAll},
 		{name: "a served repository with the name vetoes create", facts: Facts{HasSource: true, Endpoints: []futo.Endpoint{other}, Attachable: unrelated, All: append([]futo.Repository{{ID: "r2", Name: name}}, unrelated...)}, kind: Refuse, reason: ReasonNameTaken},
 		{
-			name:  "a listing without an endpoint's repository can't show the name is free",
-			facts: Facts{HasSource: true, Endpoints: []futo.Endpoint{other}, Attachable: unrelated, All: unrelated},
+			name:  "a listing with nothing from FUTO Backups can't show the name is free while endpoints exist",
+			facts: Facts{HasSource: true, Endpoints: []futo.Endpoint{other}, Attachable: empty, All: empty},
 			kind:  Refuse, reason: ReasonIncompleteListing,
 		},
 		{
-			name:  "a listing without an endpoint's repository can't show attaching by name is unambiguous",
-			facts: Facts{HasSource: true, Endpoints: []futo.Endpoint{other}, Attachable: attach7, All: []futo.Repository{{ID: "r7", Name: name}}},
-			kind:  Refuse, reason: ReasonIncompleteListing,
+			name:  "a repository both served and backed up to is listed under the instance's own ID",
+			facts: Facts{HasSource: true, Endpoints: []futo.Endpoint{other}, Attachable: unrelated, All: append([]futo.Repository{{ID: "local-2", Name: "laptop"}}, unrelated...)},
+			kind:  Create,
+		},
+		{
+			name:  "a repository both served and backed up to still vetoes its name",
+			facts: Facts{HasSource: true, Endpoints: []futo.Endpoint{other}, Attachable: unrelated, All: append([]futo.Repository{{ID: "local-2", Name: name}}, unrelated...)},
+			kind:  Refuse, reason: ReasonNameTaken,
 		},
 		{
 			name:  "an offline repository means the cloud didn't answer, so attaching by name is refused",
@@ -249,10 +254,8 @@ func completeLook(f Facts) bool {
 		}
 		ids[r.ID] = true
 	}
-	for _, e := range f.Endpoints {
-		if !ids[e.RepositoryID] {
-			return false
-		}
+	if len(f.All) == 0 && (len(f.Endpoints) > 0 || len(f.Attachable) > 0) {
+		return false
 	}
 	for _, r := range f.Attachable {
 		if !ids[r.ID] {

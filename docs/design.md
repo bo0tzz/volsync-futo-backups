@@ -24,7 +24,7 @@ to the account the instance was connected to when it was created, and stops work
 |---|---|
 | `GET /api/futo-backups/onboarding` | Whether the instance `requiresAuthentication`, which is only false before it's connected or with `YUCCA_DISABLE_AUTH=true` |
 | `GET /api/futo-backups/restic-endpoint` | Lists endpoints (`id`, `name`, `repositoryId`, `appendOnly`), whether endpoints are `enabled`, the `port` the listener bound inside the container, and the `publicUrl` if one is configured |
-| `GET /api/futo-backups/repository` | Lists every repository in the account, including those already served by an endpoint. When FUTO Backups can't be reached, the error is logged and the answer has only the instance's own backups, from its database and marked offline (`backends.primary.online: false`) |
+| `GET /api/futo-backups/repository` | Lists every repository on the instance's backends: the account's (`backends.primary.id` is the fixed cloud backend ID), including those already served by an endpoint, and any on other backends such as a local directory. When FUTO Backups can't be reached, the error is logged and the answer has only the instance's own backups in the account, from its database and marked offline (`backends.primary.online: false`) |
 | `GET /api/futo-backups/restic-endpoint/repositories` | Lists repositories in the account an endpoint can serve, with their `appendOnly`: everything except repositories this instance already serves and the instance's own backups. Fails with 502 when FUTO Backups can't be reached |
 | `POST /api/futo-backups/restic-endpoint` | Creates an endpoint with `name`, serving a new repository of that name, or `repositoryId`. Returns the endpoint and its secret. 409 if the name is taken, or if the repository is already served by another endpoint |
 | `POST /api/futo-backups/restic-endpoint/{id}/secret` | Rotates the secret. The old one stops working immediately. 503 if the change was saved but the listener couldn't be updated |
@@ -147,12 +147,13 @@ standalone's Service queue every managed Secret.
       with the endpoint's name: refuse. None, and only ReplicationDestinations name the Secret: refuse, as
       a restore never starts from a blank repository.
    4. **List every repository** (`GET /repository`), **then the attachable repositories and the endpoints
-      again**, in that order. A repository already served by an endpoint is only in this list. The standalone answers
-      without what it fails to fetch from FUTO Backups, so the list only counts if no repository in it is
-      offline and it includes every attachable repository and the repository of every endpoint. The
-      endpoints and attachable repositories must be the same as before, so no endpoint or backup
-      registration of the instance changed between the listings to hide a repository from the attachable
-      list. Otherwise refuse.
+      again**, in that order. A repository already served by an endpoint is only in this list.
+      Repositories on the instance's other backends aren't in the account and are ignored. The standalone
+      answers without what it fails to fetch from FUTO Backups, so the list only counts if no repository in
+      it is offline, it includes every attachable repository, and it isn't empty while the instance has
+      endpoints. The endpoints and attachable repositories must be the same as before, so no endpoint or
+      backup registration of the instance changed between the listings to hide a repository from the
+      attachable list. Otherwise refuse.
    5. **One attachable repository has the name**: create the endpoint for it, if it's also the only
       repository with that name in the full list. Otherwise refuse.
    6. **None has the name**: if any repository in the full list has it, refuse, because it exists but
@@ -295,10 +296,10 @@ isn't usable, with the reason in the log.
   key and the config. michael answers 409 to the create when the bucket exists, and restic gives up, so a
   mover that dies between those steps leaves a repository no later mover can initialise. This needs a fix
   in michael, or the empty bucket removed by hand. The operator emits a Warning event when it can tell.
-- **Some changes during one lookup aren't seen.** If FUTO Backups fails to answer the full listing, and
-  during the same lookup someone deletes an endpoint or adds a backup registration of the instance for a
-  repository with our name, the lookup can't always tell that repository exists. A lookup takes a fraction
-  of a second.
+- **Some changes during one lookup aren't seen.** The lookup can miss a repository with our name if,
+  during it, the repository is renamed and renamed back, or FUTO Backups fails to answer the full listing
+  while someone deletes an endpoint or adds a backup registration of the instance for it. A lookup takes a
+  fraction of a second.
 - **An existing repository without snapshots restores nothing.** The operator doesn't look at snapshots. A
   restore-only Secret that finds an existing repository uses it, as VolSync would.
 - **A genuinely new repository restores nothing.** When the lookup finds nothing and a ReplicationSource

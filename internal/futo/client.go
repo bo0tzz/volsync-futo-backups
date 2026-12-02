@@ -16,6 +16,9 @@ import (
 
 const maxResponseBytes = 16 << 20
 
+// CloudBackendID is the ID the standalone gives its FUTO Backups account among its backends.
+const CloudBackendID = "d0368cdd-39ae-40e1-91d6-d81815c65c7e"
+
 // Client calls the standalone container's API.
 type Client struct {
 	// BaseURL is the API's base URL, such as http://futo-backups.futo.svc:22676.
@@ -155,10 +158,10 @@ func (c *Client) ListAttachableRepositories(ctx context.Context) ([]Repository, 
 	return repos, nil
 }
 
-// ListRepositories lists repositories in the account, including those already served by an endpoint. When
-// the standalone fails to fetch them from FUTO Backups, it leaves them out, and lists those it backs up to
-// from its own database as offline. IDs of repositories the instance backs up to are its own, not the
-// account's.
+// ListRepositories lists repositories in the account, including those already served by an endpoint, and
+// leaves out those on the instance's other backends. When the standalone fails to fetch them from FUTO
+// Backups, it leaves them out, and lists those it backs up to from its own database as offline. IDs of
+// repositories the instance backs up to are its own, not the account's.
 func (c *Client) ListRepositories(ctx context.Context) ([]Repository, error) {
 	var resp struct {
 		Repositories *[]struct {
@@ -167,7 +170,8 @@ func (c *Client) ListRepositories(ctx context.Context) ([]Repository, error) {
 			Worm     *bool   `json:"worm"`
 			Backends *struct {
 				Primary *struct {
-					Online *bool `json:"online"`
+					ID     *string `json:"id"`
+					Online *bool   `json:"online"`
 				} `json:"primary"`
 			} `json:"backends"`
 		} `json:"repositories"`
@@ -180,8 +184,11 @@ func (c *Client) ListRepositories(ctx context.Context) ([]Repository, error) {
 	}
 	repos := make([]Repository, 0, len(*resp.Repositories))
 	for i, r := range *resp.Repositories {
-		if r.ID == nil || *r.ID == "" || r.Name == nil || r.Worm == nil || r.Backends == nil || r.Backends.Primary == nil || r.Backends.Primary.Online == nil {
-			return nil, fmt.Errorf("repositories[%d]: %w", i, missing("id, name, worm or backends.primary.online"))
+		if r.ID == nil || *r.ID == "" || r.Name == nil || r.Worm == nil || r.Backends == nil || r.Backends.Primary == nil || r.Backends.Primary.ID == nil || r.Backends.Primary.Online == nil {
+			return nil, fmt.Errorf("repositories[%d]: %w", i, missing("id, name, worm, backends.primary.id or backends.primary.online"))
+		}
+		if *r.Backends.Primary.ID != CloudBackendID {
+			continue
 		}
 		repos = append(repos, Repository{ID: *r.ID, Name: *r.Name, AppendOnly: *r.Worm, Offline: !*r.Backends.Primary.Online})
 	}

@@ -82,6 +82,7 @@ func TestRepositoryListings(t *testing.T) {
 	server.AddEndpoint("served", served)
 	free := server.AddRepository(futotest.Repository{Name: "free", AppendOnly: true})
 	server.AddRepository(futotest.Repository{Name: "own", InstanceBackup: true})
+	local := server.AddRepository(futotest.Repository{Name: "local", OtherBackend: true})
 
 	attachable, err := client.ListAttachableRepositories(ctx)
 	if err != nil {
@@ -97,6 +98,12 @@ func TestRepositoryListings(t *testing.T) {
 	}
 	if len(all) != 3 || !slices.Contains(all, futo.Repository{ID: served, Name: "served"}) || !slices.Contains(all, futo.Repository{ID: free, Name: "free", AppendOnly: true}) {
 		t.Errorf("all = %+v", all)
+	}
+	if slices.ContainsFunc(all, func(r futo.Repository) bool { return r.ID == local }) {
+		t.Errorf("all = %+v includes a repository on another backend", all)
+	}
+	if _, err := client.CreateEndpoint(ctx, "local", local); !futo.HasStatus(err, http.StatusNotFound) {
+		t.Errorf("attaching a repository on another backend: %v", err)
 	}
 
 	server.Set(func(s *futotest.Server) { s.CloudDown = true })
@@ -140,12 +147,12 @@ func TestStrictDecoding(t *testing.T) {
 	server.Set(func(s *futotest.Server) {
 		s.Intercept = func(w http.ResponseWriter, r *http.Request) bool {
 			w.Header().Set("Content-Type", "application/json")
-			_, _ = w.Write([]byte(`{"repositories":[{"id":"x","name":"n","worm":false}]}`))
+			_, _ = w.Write([]byte(`{"repositories":[{"id":"x","name":"n","worm":false,"backends":{"primary":{"online":true}}}]}`))
 			return true
 		}
 	})
 	if _, err := client.ListRepositories(ctx); err == nil {
-		t.Error("a repository without backends.primary.online decoded")
+		t.Error("a repository without backends.primary.id decoded")
 	}
 }
 

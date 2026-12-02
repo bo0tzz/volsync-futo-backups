@@ -204,29 +204,27 @@ func sameElements[T comparable](a, b []T) bool {
 	return len(a) == len(b) && !slices.ContainsFunc(a, func(x T) bool { return !slices.Contains(b, x) })
 }
 
-// incomplete says how f.All may be missing what FUTO Backups failed to return, or "". The standalone lists
-// everything it got from FUTO Backups, or nothing from it and its own backups from its database as offline.
-// Every attachable repository and every endpoint's repository is in FUTO Backups.
+// incomplete says how f.All may be missing what FUTO Backups failed to return, or "". The standalone gets the
+// account's repositories from FUTO Backups all at once or not at all. When it gets them, it lists them online;
+// when it doesn't, it lists only the instance's own backups, from its database and offline. So an online
+// repository shows that All has the whole account. Without one, All only has the whole account if there's
+// nothing in it but the instance's own backups: no endpoints, and nothing attachable.
 //
-// A repository Attachable leaves out is served by an endpoint or is the instance's own backup. To be missing
-// from All, it can't be the instance's own backup while All is listed, as those are always listed. Being left
-// out of AttachableAfter too, it must since have become one again, or be served by an endpoint, which
-// EndpointsAfter would show unless the endpoint was deleted again. So it's only missed if, during the lookup,
-// FUTO Backups fails to answer All and someone deletes an endpoint or adds a backup registration.
+// The lookup isn't atomic. A repository with the name that isn't attachable is served by an endpoint or is
+// one of the instance's own backups. If FUTO Backups answers All, All has it, unless it's renamed and renamed
+// back during the lookup. If FUTO Backups fails to answer, it can't be one of the instance's own backups while
+// All is listed, as those are always listed, and the endpoints are the same before Attachable and after
+// AttachableAfter. So it's left out of both attachable lists only if someone adds a backup registration for
+// it or deletes an endpoint during the lookup.
 func incomplete(f Facts) string {
-	listed := func(id string) bool {
-		return slices.ContainsFunc(f.All, func(r futo.Repository) bool { return r.ID == id })
-	}
 	if i := slices.IndexFunc(f.All, func(r futo.Repository) bool { return r.Offline }); i >= 0 {
 		return fmt.Sprintf("has repository %s only from the standalone's database", f.All[i].ID)
 	}
-	for _, endpoint := range f.Endpoints {
-		if !listed(endpoint.RepositoryID) {
-			return fmt.Sprintf("leaves out repository %s of endpoint %q", endpoint.RepositoryID, endpoint.Name)
-		}
+	if len(f.All) == 0 && (len(f.Endpoints) > 0 || len(f.Attachable) > 0) {
+		return "has nothing from FUTO Backups, although the instance has endpoints or attachable repositories"
 	}
 	for _, repo := range f.Attachable {
-		if !listed(repo.ID) {
+		if !slices.ContainsFunc(f.All, func(r futo.Repository) bool { return r.ID == repo.ID }) {
 			return fmt.Sprintf("leaves out attachable repository %s", repo.ID)
 		}
 	}

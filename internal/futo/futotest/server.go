@@ -16,6 +16,8 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+
+	"github.com/bo0tzz/volsync-futo-backups/internal/futo"
 )
 
 var namePattern = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{0,62}$`)
@@ -29,6 +31,9 @@ type Repository struct {
 	Initialized bool
 	// InstanceBackup marks a repository the instance's own backups use.
 	InstanceBackup bool
+	// OtherBackend marks a repository on another of the instance's backends, such as a local directory,
+	// outside the account.
+	OtherBackend bool
 }
 
 // Endpoint is a restic endpoint on the fake instance.
@@ -275,7 +280,7 @@ func (s *Server) listAttachable(w http.ResponseWriter) {
 	}
 	repos := []map[string]any{}
 	for _, r := range s.repositories {
-		if r.InstanceBackup || s.endpointByRepository(r.ID) != nil {
+		if r.InstanceBackup || r.OtherBackend || s.endpointByRepository(r.ID) != nil {
 			continue
 		}
 		repos = append(repos, map[string]any{
@@ -290,13 +295,17 @@ func (s *Server) listRepositories(w http.ResponseWriter) {
 	for _, r := range s.repositories {
 		// The standalone logs and leaves out what it can't fetch from FUTO Backups, but lists its own backups
 		// from its database.
-		if s.CloudDown && !r.InstanceBackup {
+		if s.CloudDown && !r.InstanceBackup && !r.OtherBackend {
 			continue
+		}
+		backend := map[string]any{"id": futo.CloudBackendID, "type": "yucca", "online": !s.CloudDown}
+		if r.OtherBackend {
+			backend = map[string]any{"id": "7c0d5a1e-local", "type": "local", "online": true}
 		}
 		repos = append(repos, map[string]any{
 			"id": r.ID, "name": r.Name, "worm": r.AppendOnly, "siteCode": nil, "storageClusterCode": nil,
 			"metrics":  map[string]any{"sizeBytes": 0},
-			"backends": map[string]any{"primary": map[string]any{"id": "cloud", "type": "yucca", "online": !s.CloudDown}, "secondary": []any{}},
+			"backends": map[string]any{"primary": backend, "secondary": []any{}},
 		})
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"repositories": repos})
@@ -332,7 +341,7 @@ func (s *Server) create(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		repo = s.repository(req.RepositoryID)
-		if repo == nil {
+		if repo == nil || repo.OtherBackend {
 			writeError(w, http.StatusNotFound, "Repository not found")
 			return
 		}
