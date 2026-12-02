@@ -112,8 +112,9 @@ func TestDecide(t *testing.T) {
 			kind:  Refuse, reason: ReasonIncompleteListing,
 		},
 		{name: "an empty listing is complete when nothing is attachable or served", facts: Facts{HasSource: true, Attachable: empty, All: empty}, kind: Create},
-		{name: "the lists are fetched again after the full list", facts: Facts{HasSource: true, Attachable: unrelated, All: unrelated}, unlisted: true, kind: NeedListsAgain},
-		{name: "both lists are needed again", facts: Facts{HasSource: true, Attachable: unrelated, All: unrelated, EndpointsAfter: []futo.Endpoint{}}, unlisted: true, kind: NeedListsAgain},
+		{name: "the attachable repositories are listed again after the full list", facts: Facts{HasSource: true, Attachable: unrelated, All: unrelated}, unlisted: true, kind: NeedAttachableAfter},
+		{name: "the attachable repositories are listed again before the endpoints", facts: Facts{HasSource: true, Attachable: unrelated, All: unrelated, EndpointsAfter: []futo.Endpoint{}}, unlisted: true, kind: NeedAttachableAfter},
+		{name: "the endpoints are listed again last", facts: Facts{HasSource: true, Attachable: unrelated, All: unrelated, AttachableAfter: unrelated}, unlisted: true, kind: NeedEndpointsAfter},
 		{
 			name:  "a backup registration removed during the lookup makes its repository attachable",
 			facts: Facts{HasSource: true, Attachable: empty, All: empty, AttachableAfter: []futo.Repository{{ID: "r5", Name: name}}},
