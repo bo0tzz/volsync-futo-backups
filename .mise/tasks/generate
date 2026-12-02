@@ -1,0 +1,5 @@
+#!/usr/bin/env bash
+#MISE description="Generate RBAC"
+set -euo pipefail
+
+controller-gen rbac:roleName=volsync-futo-backups paths=./internal/... output:rbac:artifacts:config=charts/volsync-futo-backups/files

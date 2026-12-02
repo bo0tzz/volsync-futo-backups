@@ -1,0 +1,34 @@
+# clusterName is the first part of every endpoint name. It must be unique among the clusters using one FUTO
+# Backups account, and stay the same when the cluster is rebuilt. Required.
+clusterName: ""
+
+# passwordSecret names a Secret in the release namespace whose `password` key is the restic password of every
+# repository. It's permanent: see the README before changing it.
+passwordSecret: volsync-futo-backups-password
+# apiKeySecret names a Secret in the release namespace whose `api-key` key is the standalone's API key.
+apiKeySecret: volsync-futo-backups-api-key
+# service names the standalone's Service in the release namespace.
+service: futo-backups
+# apiUrl and resticUrl override what's found through the Service.
+apiUrl: ""
+resticUrl: ""
+resyncPeriod: 5m
+
+image:
+  repository: ghcr.io/bo0tzz/volsync-futo-backups
+  tag: ""
+  pullPolicy: IfNotPresent
+imagePullSecrets: []
+extraArgs: []
+resources:
+  requests:
+    cpu: 10m
+    memory: 64Mi
+  limits:
+    memory: 256Mi
+podAnnotations: {}
+podLabels: {}
+nodeSelector: {}
+tolerations: []
+affinity: {}
+priorityClassName: ""

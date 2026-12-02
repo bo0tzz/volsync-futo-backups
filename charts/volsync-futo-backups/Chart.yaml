@@ -1,0 +1,9 @@
+apiVersion: v2
+name: volsync-futo-backups
+description: Restic endpoints from FUTO Backups for VolSync
+type: application
+version: 0.0.0
+appVersion: 0.0.0
+home: https://github.com/bo0tzz/volsync-futo-backups
+sources:
+  - https://github.com/bo0tzz/volsync-futo-backups
