@@ -63,6 +63,8 @@ Behaviour the design depends on:
 - Every ReplicationSource runs `forget` after backups when `retain` is set, and prunes at least every
   `pruneIntervalDays`. Neither works on an append-only repository.
 - VolSync starts movers as soon as the Secret has the keys it needs. It doesn't consult this operator.
+- VolSync doesn't watch the Secret. While it's missing, VolSync retries with controller-runtime's backoff,
+  which grows to about 16 minutes, so the first sync can start that long after the Secret is written.
 
 ## Opting in
 

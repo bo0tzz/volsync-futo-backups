@@ -77,6 +77,9 @@ restoring nothing.
 | `volsync-futo-backups.bo0tzz.me/endpoint-name` | Uses this endpoint name instead, for example to keep a repository when an app moves namespace |
 | `volsync-futo-backups.bo0tzz.me/repository-id` | Only ever uses this repository |
 
+VolSync doesn't notice the Secret appear, and retries less and less often until it does, so the first sync
+can start up to about 16 minutes after the Secret is written. Changing the object's trigger starts it at once.
+
 The Secret's `volsync-futo-backups.bo0tzz.me/status` annotation is `Ready`, or why it isn't. Warning events
 on the ReplicationSources and ReplicationDestinations say the same, and announce every new repository before
 it's created.
