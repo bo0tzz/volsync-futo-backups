@@ -1,7 +1,7 @@
 // Package track remembers, in memory, what the operator has observed and done to endpoints: probe results,
 // rotations, creates with unknown outcomes, and credentials not yet written to a Secret. Losing it on restart
 // only makes the operator less cautious about rotating, never about creating: no new repository is created
-// until CreateHoldOff after start, in case a create from before is still running.
+// until the create hold-off has passed after start, in case a create from before is still running.
 package track
 
 import (
@@ -22,7 +22,8 @@ const (
 	ConfirmProbes = 3
 	// RotationInterval is the least time between rotations of an endpoint.
 	RotationInterval = time.Hour
-	// CreateHoldOff is how long after a create with an unknown outcome no other create for that name is made.
+	// CreateHoldOff is how long, by default, after a create with an unknown outcome no other create for that
+	// name is made, and after start no new repository is created.
 	CreateHoldOff = 10 * time.Minute
 )
 
@@ -36,6 +37,7 @@ const (
 type Tracker struct {
 	now     func() time.Time
 	started time.Time
+	holdOff time.Duration
 
 	mu        sync.Mutex
 	rejected  map[credentialKey]*rejection
@@ -45,14 +47,19 @@ type Tracker struct {
 	pending   map[string]string
 }
 
-// New returns a Tracker that takes the time from now, or time.Now if nil.
-func New(now func() time.Time) *Tracker {
+// New returns a Tracker that takes the time from now, or time.Now if nil, and holds off creates for
+// createHoldOff, or CreateHoldOff if 0.
+func New(now func() time.Time, createHoldOff time.Duration) *Tracker {
 	if now == nil {
 		now = time.Now
+	}
+	if createHoldOff == 0 {
+		createHoldOff = CreateHoldOff
 	}
 	return &Tracker{
 		now:       now,
 		started:   now(),
+		holdOff:   createHoldOff,
 		rejected:  map[credentialKey]*rejection{},
 		rotations: map[string]rotation{},
 		stopped:   map[string]bool{},
@@ -170,7 +177,7 @@ func (t *Tracker) CreateHeldOff(name string) bool {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	at, ok := t.creates[name]
-	if ok && t.now().Sub(at) >= CreateHoldOff {
+	if ok && t.now().Sub(at) >= t.holdOff {
 		delete(t.creates, name)
 		return false
 	}
@@ -179,7 +186,7 @@ func (t *Tracker) CreateHeldOff(name string) bool {
 
 // NewRepositoriesHeldOff reports whether a create from before the operator started may still be running.
 func (t *Tracker) NewRepositoriesHeldOff() bool {
-	return t.now().Sub(t.started) < CreateHoldOff
+	return t.now().Sub(t.started) < t.holdOff
 }
 
 // Hold keeps a credential the standalone returned until a Secret holding it is written.

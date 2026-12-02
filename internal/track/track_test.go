@@ -14,7 +14,7 @@ func (c *clock) advance(d time.Duration) { c.t = c.t.Add(d) }
 
 func newTracker() (*Tracker, *clock) {
 	c := &clock{t: time.Date(2026, 12, 3, 0, 0, 0, 0, time.UTC)}
-	return New(c.now), c
+	return New(c.now, 0), c
 }
 
 func TestWrongNeedsRejectionsSpanningTheInterval(t *testing.T) {
@@ -170,6 +170,16 @@ func TestNewRepositoriesHeldOffAfterStart(t *testing.T) {
 	c.advance(time.Second)
 	if tr.NewRepositoriesHeldOff() {
 		t.Fatal("still held off after the hold-off")
+	}
+}
+
+func TestCustomHoldOff(t *testing.T) {
+	c := &clock{t: time.Date(2026, 12, 3, 0, 0, 0, 0, time.UTC)}
+	tr := New(c.now, time.Minute)
+	tr.CreateUnknown("n")
+	c.advance(time.Minute)
+	if tr.NewRepositoriesHeldOff() || tr.CreateHeldOff("n") {
+		t.Fatal("held off past a custom hold-off")
 	}
 }
 
