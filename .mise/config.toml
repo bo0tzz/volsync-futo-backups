@@ -13,6 +13,14 @@ kubectl = "1.37.1"
 helm = "4.3.1"
 ko = "0.19.1"
 
+[env]
+# renovate: datasource=github-releases depName=kubernetes-csi/external-snapshotter
+E2E_SNAPSHOTTER_VERSION = "v8.7.0"
+# renovate: datasource=helm depName=volsync registryUrl=https://backube.github.io/helm-charts
+E2E_VOLSYNC_VERSION = "0.17.0"
+# renovate: datasource=github-releases depName=futo-org/backups
+E2E_FUTO_VERSION = "v1.30.0"
+
 [tasks.check]
 description = "Run linters and unit tests"
 depends = ["lint:*", "test:unit"]

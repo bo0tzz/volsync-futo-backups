@@ -1,0 +1,317 @@
+# FUTO's cloud side, as their dev stack runs it, with plain postgres and versitygw in place of CNPG and
+# rook-ceph.
+# The values are FUTO's local development fixtures.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: futo
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: yucca-topology
+  namespace: futo
+data:
+  topology.json: |
+    {
+      "schema_version": 1,
+      "default_site": "local",
+      "sites": [
+        {
+          "code": "local",
+          "display_name": "Local development",
+          "description": "Compose/k3d development site",
+          "rest_url": "http://yucca-michael.futo.svc:3010",
+          "default_cluster": "local-dev",
+          "clusters": [{ "code": "local-dev", "display_name": "Local development storage", "active": true }]
+        }
+      ]
+    }
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: yucca-meta
+  namespace: futo
+data:
+  yucca.json: '{"meta_url":"http://yucca-api.futo.svc:3020/api/meta"}'
+---
+apiVersion: v1
+kind: Secret
+metadata:
+  name: yucca-keys
+  namespace: futo
+stringData:
+  JWT_PRIVATE_KEY: |
+    -----BEGIN PRIVATE KEY-----
+    MIGHAgEAMBMGByqGSM49AgEGCCqGSM49AwEHBG0wawIBAQQgCla79+Sip4o2hZ1K
+    nQJYp2xU/nsCJmRoZmvXjeX6cW+hRANCAASkubBRIE7Sns/VS8ZF5XEVO8CwJ+AZ
+    Ls1C0ncCcmRhqKA7UxLknn0ji5FcKaku1zBOhxQYcxFVmsYtAxZ1ljgN
+    -----END PRIVATE KEY-----
+  JWT_PUBLIC_KEY: |
+    -----BEGIN PUBLIC KEY-----
+    MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEpLmwUSBO0p7P1UvGReVxFTvAsCfg
+    GS7NQtJ3AnJkYaigO1MS5J59I4uRXCmpLtcwTocUGHMRVZrGLQMWdZY4DQ==
+    -----END PUBLIC KEY-----
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: yucca-db
+  namespace: futo
+spec:
+  selector:
+    matchLabels: { app: yucca-db }
+  template:
+    metadata:
+      labels: { app: yucca-db }
+    spec:
+      containers:
+        - name: postgres
+          image: postgres:18@sha256:4ef4dbc939d61acea57712655ddb4b4ab27419c913f94cca0cd57cb3ea3c2280
+          env:
+            - { name: POSTGRES_USER, value: postgres }
+            - { name: POSTGRES_PASSWORD, value: postgres }
+            - { name: POSTGRES_DB, value: yucca }
+          ports:
+            - containerPort: 5432
+          readinessProbe:
+            exec:
+              command: [pg_isready, -U, postgres]
+            periodSeconds: 2
+          volumeMounts:
+            - { name: data, mountPath: /var/lib/postgresql }
+      volumes:
+        - name: data
+          emptyDir: {}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: yucca-db
+  namespace: futo
+spec:
+  selector: { app: yucca-db }
+  ports:
+    - port: 5432
+---
+# MinIO no longer publishes images, so object storage is versitygw on a plain directory.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: s3
+  namespace: futo
+spec:
+  selector:
+    matchLabels: { app: s3 }
+  template:
+    metadata:
+      labels: { app: s3 }
+    spec:
+      containers:
+        - name: versitygw
+          image: versity/versitygw:v1.11.0@sha256:8319a530d08d537426e2f855bae5280709795dc73a3f0c347973ef915d6343c5
+          args: [--access, minio, --secret, miniominio, --region, us-east-1, --port, ":9000", posix, --sidecar, /meta, /data]
+          ports:
+            - containerPort: 9000
+          readinessProbe:
+            tcpSocket: { port: 9000 }
+            periodSeconds: 2
+          volumeMounts:
+            - { name: data, mountPath: /data }
+            - { name: meta, mountPath: /meta }
+      volumes:
+        - name: data
+          emptyDir: {}
+        - name: meta
+          emptyDir: {}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: s3
+  namespace: futo
+spec:
+  selector: { app: s3 }
+  ports:
+    - port: 9000
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: mock-oidc
+  namespace: futo
+spec:
+  selector:
+    matchLabels: { app: mock-oidc }
+  template:
+    metadata:
+      labels: { app: mock-oidc }
+    spec:
+      containers:
+        - name: mock-oidc
+          image: volsync-futo-backups-e2e/mock-oidc:${FUTO_VERSION}
+          imagePullPolicy: Never
+          env:
+            - { name: ISSUER, value: "http://mock-oidc.futo.svc:8092" }
+            - { name: PORT, value: "8092" }
+          ports:
+            - containerPort: 8092
+          readinessProbe:
+            httpGet: { path: /.well-known/openid-configuration, port: 8092 }
+            periodSeconds: 2
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: mock-oidc
+  namespace: futo
+spec:
+  selector: { app: mock-oidc }
+  ports:
+    - port: 8092
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: yucca-api
+  namespace: futo
+spec:
+  selector:
+    matchLabels: { app: yucca-api }
+  template:
+    metadata:
+      labels: { app: yucca-api }
+    spec:
+      containers:
+        - name: yucca-api
+          image: ghcr.io/futo-org/backups/api:${FUTO_VERSION}
+          env:
+            - { name: NODE_ENV, value: development }
+            - { name: YUCCA_API_PORT, value: "3020" }
+            - { name: POSTGRES_HOST, value: yucca-db }
+            - { name: POSTGRES_USERNAME, value: postgres }
+            - { name: POSTGRES_PASSWORD, value: postgres }
+            - { name: POSTGRES_DATABASE, value: yucca }
+            - name: JWT_PRIVATE_KEY
+              valueFrom:
+                secretKeyRef: { name: yucca-keys, key: JWT_PRIVATE_KEY }
+            - { name: ALLOWED_EMAIL_DOMAINS, value: example.test }
+            - { name: OIDC_ISSUER, value: "http://mock-oidc.futo.svc:8092" }
+            - { name: OIDC_CLIENT_ID, value: client ID }
+            - { name: OIDC_CLIENT_SECRET, value: client secret }
+            - { name: OIDC_ALLOW_INSECURE, value: "true" }
+            - { name: OIDC_REDIRECT_URI, value: "http://localhost:36033/api/auth/oidc/callback" }
+            - { name: OIDC_TICKET_REDIRECT_URI, value: "http://localhost:36033/api/auth/ticket/callback" }
+            - { name: OIDC_LOGOUT_REDIRECT_URI, value: "http://localhost:36033" }
+            - { name: OIDC_DEVICE_ISSUER, value: "http://mock-oidc.futo.svc:8092" }
+            - { name: OIDC_DEVICE_CLIENT_ID, value: device client ID }
+            - { name: OIDC_DEVICE_ALLOW_INSECURE, value: "true" }
+            - { name: TOPOLOGY_FILE, value: /etc/yucca/topology.json }
+            - { name: API_ROOT, value: "http://yucca-api.futo.svc:3020/api" }
+            - { name: LEGACY_SITE_CODE, value: local }
+            - { name: LEGACY_STORAGE_CLUSTER_CODE, value: local-dev }
+          ports:
+            - containerPort: 3020
+          readinessProbe:
+            httpGet: { path: /api/meta, port: 3020 }
+            periodSeconds: 2
+          volumeMounts:
+            - { name: topology, mountPath: /etc/yucca, readOnly: true }
+            # Only development mode allows an OIDC issuer without TLS, and it writes its OpenAPI spec here.
+            - { name: openapi, mountPath: /usr/src/yucca-api-client }
+      volumes:
+        - name: topology
+          configMap:
+            name: yucca-topology
+        - name: openapi
+          emptyDir: {}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: yucca-api
+  namespace: futo
+spec:
+  selector: { app: yucca-api }
+  ports:
+    - port: 3020
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: yucca-michael
+  namespace: futo
+spec:
+  selector:
+    matchLabels: { app: yucca-michael }
+  template:
+    metadata:
+      labels: { app: yucca-michael }
+    spec:
+      containers:
+        - name: michael
+          image: ghcr.io/futo-org/backups/michael:${FUTO_VERSION}
+          env:
+            - { name: RESTIC_API_PORT, value: "3010" }
+            - name: JWT_PUBLIC_KEY
+              valueFrom:
+                secretKeyRef: { name: yucca-keys, key: JWT_PUBLIC_KEY }
+            - { name: S3_ACCESS_KEY_ID, value: minio }
+            - { name: S3_SECRET_ACCESS_KEY, value: miniominio }
+            - { name: S3_REGION, value: us-east-1 }
+            - { name: S3_ENDPOINT, value: "http://s3.futo.svc:9000" }
+            - { name: S3_FORCE_PATH_STYLE, value: "true" }
+            - { name: S3_DEFAULT_CLUSTER, value: local-dev }
+          ports:
+            - containerPort: 3010
+          readinessProbe:
+            tcpSocket: { port: 3010 }
+            periodSeconds: 2
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: yucca-michael
+  namespace: futo
+spec:
+  selector: { app: yucca-michael }
+  ports:
+    - port: 3010
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: yucca-meta
+  namespace: futo
+spec:
+  selector:
+    matchLabels: { app: yucca-meta }
+  template:
+    metadata:
+      labels: { app: yucca-meta }
+    spec:
+      containers:
+        - name: nginx
+          image: docker.io/nginxinc/nginx-unprivileged:1.31-alpine@sha256:2ddec616f1cb58bcac057aa388f28cb81e35137641ef4226d321714499329bd1
+          ports:
+            - containerPort: 8080
+          readinessProbe:
+            httpGet: { path: /.well-known/yucca.json, port: 8080 }
+            periodSeconds: 2
+          volumeMounts:
+            - { name: well-known, mountPath: /usr/share/nginx/html/.well-known, readOnly: true }
+      volumes:
+        - name: well-known
+          configMap:
+            name: yucca-meta
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: yucca-meta
+  namespace: futo
+spec:
+  selector: { app: yucca-meta }
+  ports:
+    - port: 8080

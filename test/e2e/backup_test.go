@@ -1,0 +1,103 @@
+//go:build e2e
+
+package e2e
+
+import (
+	"context"
+	"errors"
+	"testing"
+	"time"
+
+	"github.com/bo0tzz/volsync-futo-backups/internal/controller"
+)
+
+// TestBackupAndRestore backs up a volume through a new repository and restores it into another.
+func TestBackupAndRestore(t *testing.T) {
+	ns := newNamespace(t)
+	claim(t, ns, "data")
+	writeFile(t, ns, "data", "first")
+	rs := source(t, ns, "data", "data", "data-restic")
+	secret := ready(t, ns, "data-restic")
+
+	endpoint, ok := endpoints(t)[endpointName(ns, "data-restic")]
+	if !ok {
+		t.Fatal("no endpoint")
+	}
+	if got := secret.Annotations[controller.AnnotationEndpointID]; got != endpoint.ID {
+		t.Errorf("endpoint-id = %q, want %q", got, endpoint.ID)
+	}
+	eventually(t, 30*time.Second, func() error { return hasEvent(ns, "data", "RepositoryCreated") })
+
+	backup(t, rs, "1")
+	writeFile(t, ns, "data", "second")
+	backup(t, rs, "2")
+
+	claim(t, ns, "restored")
+	rd := destination(t, ns, "restore", "restored", "data-restic")
+	restore(t, rd, "1")
+	if got := readFile(t, ns, "restored"); got != "second" {
+		t.Errorf("restored %q, want %q", got, "second")
+	}
+	if n := len(repositories(t, endpointName(ns, "data-restic"))); n != 1 {
+		t.Errorf("%d repositories, want 1", n)
+	}
+}
+
+// TestSecretIsRecreated deletes a working Secret: the operator writes it again for the same endpoint, and
+// backups and restores go on.
+func TestSecretIsRecreated(t *testing.T) {
+	ns := newNamespace(t)
+	claim(t, ns, "data")
+	writeFile(t, ns, "data", "before")
+	rs := source(t, ns, "data", "data", "data-restic")
+	old := ready(t, ns, "data-restic")
+	backup(t, rs, "1")
+
+	if err := k8s.Delete(context.Background(), old); err != nil {
+		t.Fatal(err)
+	}
+	eventually(t, 2*time.Minute, func() error {
+		secret, err := getSecret(ns, "data-restic")
+		if err != nil {
+			return err
+		}
+		if secret.UID == old.UID {
+			return errors.New("secret not deleted yet")
+		}
+		return nil
+	})
+	secret := ready(t, ns, "data-restic")
+	for _, key := range []string{controller.AnnotationEndpointID, controller.AnnotationRepositoryID} {
+		if got, want := secret.Annotations[key], old.Annotations[key]; got != want {
+			t.Errorf("%s = %q, want %q", key, got, want)
+		}
+	}
+
+	writeFile(t, ns, "data", "after")
+	backup(t, rs, "2")
+	claim(t, ns, "restored")
+	rd := destination(t, ns, "restore", "restored", "data-restic")
+	restore(t, rd, "1")
+	if got := readFile(t, ns, "restored"); got != "after" {
+		t.Errorf("restored %q, want %q", got, "after")
+	}
+}
+
+// TestRestoreOnlyNeverCreates checks that a ReplicationDestination alone never gets a new repository.
+func TestRestoreOnlyNeverCreates(t *testing.T) {
+	ns := newNamespace(t)
+	claim(t, ns, "restored")
+	destination(t, ns, "restore", "restored", "data-restic")
+	eventually(t, time.Minute, func() error {
+		return hasEvent(ns, "restore", "NoRepositoryToRestore")
+	})
+	if _, ok := endpoints(t)[endpointName(ns, "data-restic")]; ok {
+		t.Error("an endpoint was created")
+	}
+	if ids := repositories(t, endpointName(ns, "data-restic")); len(ids) != 0 {
+		t.Errorf("repositories %v were created", ids)
+	}
+	if _, err := getSecret(ns, "data-restic"); err == nil {
+		t.Error("a Secret was written")
+	}
+}

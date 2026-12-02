@@ -1,0 +1,109 @@
+# The standalone in the operator's namespace, on its own postgres, and the Secret holding the restic password.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: volsync-futo-backups
+---
+apiVersion: v1
+kind: Secret
+metadata:
+  name: volsync-futo-backups-password
+  namespace: volsync-futo-backups
+stringData:
+  password: e2e restic password
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: standalone-db
+  namespace: volsync-futo-backups
+spec:
+  selector:
+    matchLabels: { app: standalone-db }
+  template:
+    metadata:
+      labels: { app: standalone-db }
+    spec:
+      containers:
+        - name: postgres
+          image: postgres:18@sha256:4ef4dbc939d61acea57712655ddb4b4ab27419c913f94cca0cd57cb3ea3c2280
+          env:
+            - { name: POSTGRES_USER, value: postgres }
+            - { name: POSTGRES_PASSWORD, value: postgres }
+            - { name: POSTGRES_DB, value: standalone }
+          ports:
+            - containerPort: 5432
+          readinessProbe:
+            exec:
+              command: [pg_isready, -U, postgres]
+            periodSeconds: 2
+          volumeMounts:
+            - { name: data, mountPath: /var/lib/postgresql }
+      volumes:
+        - name: data
+          emptyDir: {}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: standalone-db
+  namespace: volsync-futo-backups
+spec:
+  selector: { app: standalone-db }
+  ports:
+    - port: 5432
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: standalone-data
+  namespace: volsync-futo-backups
+spec:
+  accessModes: [ReadWriteOnce]
+  resources:
+    requests:
+      storage: 1Gi
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: standalone
+  namespace: volsync-futo-backups
+spec:
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels: { app: standalone }
+  template:
+    metadata:
+      labels: { app: standalone }
+    spec:
+      containers:
+        - name: standalone
+          image: ghcr.io/futo-org/backups/standalone:${FUTO_VERSION}
+          env:
+            - { name: YUCCA_DATABASE_URL, value: "postgres://postgres:postgres@standalone-db:5432/standalone" }
+            - { name: YUCCA_WELL_KNOWN_URL, value: "http://yucca-meta.futo.svc:8080/.well-known/yucca.json" }
+          ports:
+            - { name: api, containerPort: 22676 }
+            - { name: restic, containerPort: 22677 }
+          readinessProbe:
+            httpGet: { path: /, port: 22676 }
+            periodSeconds: 2
+          volumeMounts:
+            - { name: data, mountPath: /data }
+      volumes:
+        - name: data
+          persistentVolumeClaim:
+            claimName: standalone-data
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: futo-backups
+  namespace: volsync-futo-backups
+spec:
+  selector: { app: standalone }
+  ports:
+    - { name: api, port: 22676 }
+    - { name: restic, port: 22677 }

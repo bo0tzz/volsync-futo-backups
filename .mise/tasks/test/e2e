@@ -1,0 +1,6 @@
+#!/usr/bin/env bash
+#MISE description="Run end-to-end tests against the cluster from e2e:up"
+set -euo pipefail
+
+export KUBECONFIG="$PWD/.e2e/kubeconfig"
+go test -tags e2e -count 1 -timeout 30m ./test/e2e/...
