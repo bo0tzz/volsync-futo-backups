@@ -63,7 +63,7 @@ func (r *Reconciler) writeSecret(ctx context.Context, key types.NamespacedName, 
 	case password == "":
 		secret.Data[keyPassword] = []byte(e.password)
 	case password != e.password:
-		r.event(g, corev1.EventTypeWarning, reasonPasswordDiffers, fmt.Sprintf("Secret %s keeps the repository password it was written with, which differs from the configured one", key.Name))
+		r.event(g, corev1.EventTypeWarning, reasonPasswordDiffers, fmt.Sprintf("secret %s keeps its RESTIC_PASSWORD, which differs from the configured password", key.Name))
 	}
 	if equality.Semantic.DeepEqual(secret, existing) {
 		return nil

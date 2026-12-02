@@ -2,6 +2,7 @@ package futo
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -58,7 +59,7 @@ func (l *Listener) ResticRepository() string {
 func ListenerFromRepository(repository string, client *http.Client) (*Listener, error) {
 	raw, ok := strings.CutPrefix(repository, "rest:")
 	if !ok {
-		return nil, fmt.Errorf("must start with rest:")
+		return nil, errors.New("must start with rest: and a URL")
 	}
 	u, err := url.Parse(raw)
 	if err != nil {
