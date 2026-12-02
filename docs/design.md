@@ -256,6 +256,7 @@ The operator runs in the standalone's namespace.
 | `--api-url` | from `--service` | Overrides the API's base URL |
 | `--restic-url` | from `--service` | Overrides `RESTIC_REPOSITORY`. Must be `rest:http://` or `rest:https://` with no user or password: restic ignores `RESTIC_REST_USERNAME` and `RESTIC_REST_PASSWORD` when the URL has them, so every mover would use the same endpoint |
 | `--resync-period` | `5m` | How often each Secret's credential is checked |
+| `--create-hold-off` | `10m` | How long no repository is created after the operator starts, or for an endpoint name after a create whose outcome is unknown. Only lowered in tests |
 
 The API key is required, and the standalone must require authentication. Only then is every call bound to
 the account the key belongs to: an instance with `YUCCA_DISABLE_AUTH=true` accepts any caller, so a

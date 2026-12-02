@@ -1,0 +1,27 @@
+name: Release Please
+
+on:
+  workflow_dispatch: # For manual runs
+  release: # To update release PRs when one is merged
+    types: [published]
+  pull_request: # To handle the release label being removed
+    types: [unlabeled]
+  push: # Standard workflow
+    branches:
+      - main
+
+concurrency: release-please
+
+permissions: {}
+
+jobs:
+  release-please:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      pull-requests: write
+    steps:
+      - id: release
+        uses: googleapis/release-please-action@45996ed1f6d02564a971a2fa1b5860e934307cf7 # v5.0.0
+        with:
+          token: ${{ github.token }}
