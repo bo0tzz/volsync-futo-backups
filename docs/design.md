@@ -139,16 +139,22 @@ standalone's Service queue every managed Secret.
         (see [Checking a credential](#checking-a-credential)).
       - Otherwise, if another managed Secret holds a credential for the same endpoint ID that isn't known to
         be wrong, copy it.
-      - Otherwise, rotate.
+      - Otherwise, rotate, unless rotation is stopped for the endpoint, or the Secret's credential was
+        shown to be wrong and the endpoint was rotated less than an hour ago (see
+        [Checking a credential](#checking-a-credential)).
    2. **An endpoint serves the pinned repository under another name**: refuse.
-   3. **The repository ID is pinned**: create the endpoint for that repository. If the repository no
-      longer exists (404), refuse; it's never replaced.
-   4. **List the attachable repositories.** Exactly one with the endpoint's name: create the endpoint for
-      it. Two or more: refuse.
-   5. **None**: if only ReplicationDestinations name the Secret, refuse: a restore never starts from a
-      blank repository. Otherwise list every repository (`GET /repository`); if any has the endpoint's
-      name, refuse, because it exists but another endpoint or the instance's own backups hold it. Only then
-      create the endpoint with a new repository.
+   3. **List the attachable repositories.** If the repository ID is pinned, create the endpoint for that
+      repository; if it isn't listed, refuse. A pinned repository is never replaced. Unpinned, two or more
+      with the endpoint's name: refuse. None, and only ReplicationDestinations name the Secret: refuse, as
+      a restore never starts from a blank repository.
+   4. **List every repository** (`GET /repository`). The standalone leaves out what it fails to fetch, so
+      the list only counts if it includes the repository of every endpoint; otherwise refuse. A repository
+      already served by an endpoint is only in this list.
+   5. **One attachable repository has the name**: create the endpoint for it, if it's the only repository
+      with that name in the full list. Otherwise refuse.
+   6. **None has the name**: if any repository in the full list has it, refuse, because it exists but
+      another endpoint or the instance's own backups hold it. Only then create the endpoint with a new
+      repository.
 
    A create that returns 409 requeues; the next pass finds the endpoint either by name (6.1) or by
    repository (6.2).
@@ -159,7 +165,7 @@ Refusing means emitting a Warning event on the objects that name the Secret, rec
 Secret's status annotation if the Secret exists, and requeueing with backoff. Nothing is created, rotated
 or overwritten, and an existing Secret keeps its credential.
 
-Creating a new repository (6.5) emits a Warning `CreatingRepository` event on every object naming the
+Creating a new repository (6.6) emits a Warning `CreatingRepository` event on every object naming the
 Secret *before* the call, so a create whose answer is lost is still on record.
 
 ### Concurrency
@@ -175,7 +181,10 @@ of the operator in between loses it, which a later pass recovers from by rotatin
 A create whose outcome is unknown, because it timed out, lost its connection or failed with a 5xx, may
 still be running on the standalone. With several standalone replicas a retry could reach another one, and
 both could create a repository before either records its endpoint. So for 10 minutes after such a create,
-the operator only looks for its result (6.1, 6.2) and doesn't create for that name again.
+the operator only looks for its result (6.1, 6.2) and doesn't create or attach for that name again. It
+doesn't remember those creates across a restart, so for 10 minutes after it starts it creates no new
+repositories at all. Attaching existing repositories isn't held off, so restores after a disaster aren't
+slowed down.
 
 ### The managed Secret
 
@@ -217,16 +226,18 @@ The operator sends an authenticated `GET /config` to the restic URL:
 | 401 with `WWW-Authenticate: Basic realm="restic"` | Possibly wrong |
 | Anything else, including connection errors | Unknown |
 
-A credential is wrong when it has been "possibly wrong" in every probe for at least a minute, across at
-least three probes, while the API lists the endpoint. The listener answers 401 to everything right after it
-starts, and a second standalone replica can lag a rotation by a few seconds; a rejected cloud token gives
-401 too, but without the header.
+A credential is wrong when at least three probes, made while the API lists the endpoint, found it
+"possibly wrong", the first and the last at least a minute apart, and none since the first found it works.
+Unknown answers neither count nor reset. The listener answers 401 to everything right after it starts, and
+a second standalone replica can lag a rotation by a few seconds; a rejected cloud token gives 401 too, but
+without the header.
 
 Repeated 401s can also mean the restic URL leads to a different listener than the API, or a standalone
 replica has stopped following changes. Rotating can't fix either, so rotations are bounded. The operator
-rotates an endpoint automatically at most once an hour. If the credential a rotation produced is itself
-shown to be wrong, it stops rotating that endpoint, refuses, and leaves it to a human; restarting the
-operator clears that.
+rotates an endpoint away from a wrong credential at most once an hour; a Secret without a credential for
+the endpoint still gets one. If the credential a rotation produced is itself shown to be wrong, it stops
+rotating that endpoint for any reason, refuses, and leaves it to a human; restarting the operator clears
+that.
 
 ## Configuration
 

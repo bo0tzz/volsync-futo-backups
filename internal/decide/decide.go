@@ -8,7 +8,7 @@ import (
 	"github.com/bo0tzz/volsync-futo-backups/internal/futo"
 )
 
-// Facts is what's known when deciding. Attachable and Names are fetched only when Decide asks for them.
+// Facts is what's known when deciding. Attachable and All are fetched only when Decide asks for them.
 type Facts struct {
 	// Name is the endpoint name the Secret's identity maps to.
 	Name string
@@ -27,13 +27,17 @@ type Facts struct {
 	Shared *Credential
 	// Attachable is the attachable repositories, or nil if not fetched.
 	Attachable []futo.Repository
-	// Names is the names of every repository in the account, or nil if not fetched.
-	Names []string
+	// All is every repository in the account as the standalone lists it, or nil if not fetched.
+	All []futo.Repository
 	// CreateHeldOff is set while a create for Name with an unknown outcome may still be running.
 	CreateHeldOff bool
-	// RotationBlocked, if set, is why rotating away from a credential that probes showed to be wrong isn't
-	// allowed now. A Secret without a credential for the endpoint gets one regardless.
-	RotationBlocked *Refusal
+	// NewRepositoriesHeldOff is set while a create from before the operator started may still be running.
+	NewRepositoriesHeldOff bool
+	// RotationStopped, if set, is why the endpoint mustn't be rotated at all.
+	RotationStopped *Refusal
+	// RotationLimited, if set, is why rotating away from a credential that probes showed to be wrong isn't
+	// allowed yet. A Secret without a credential for the endpoint gets one regardless.
+	RotationLimited *Refusal
 }
 
 // Credential is an endpoint secret held somewhere.
@@ -60,14 +64,14 @@ const (
 	Create
 	// NeedAttachable means Facts.Attachable must be fetched first.
 	NeedAttachable
-	// NeedNames means Facts.Names must be fetched first.
-	NeedNames
+	// NeedAll means Facts.All must be fetched first.
+	NeedAll
 	// Refuse means doing nothing; the Refusal says why.
 	Refuse
 )
 
 func (k Kind) String() string {
-	return [...]string{"Keep", "Copy", "Rotate", "Attach", "Create", "NeedAttachable", "NeedNames", "Refuse"}[k]
+	return [...]string{"Keep", "Copy", "Rotate", "Attach", "Create", "NeedAttachable", "NeedAll", "Refuse"}[k]
 }
 
 // Reasons for refusing.
@@ -80,6 +84,7 @@ const (
 	ReasonAmbiguousRepository = "AmbiguousRepository"
 	ReasonRestoreOnly         = "NoRepositoryToRestore"
 	ReasonNameTaken           = "RepositoryNameTaken"
+	ReasonIncompleteListing   = "IncompleteListing"
 	ReasonCreatePending       = "CreatePending"
 )
 
@@ -105,7 +110,8 @@ func refuse(reason, format string, args ...any) Action {
 	return Action{Kind: Refuse, Refusal: &Refusal{Reason: reason, Message: fmt.Sprintf(format, args...)}}
 }
 
-// Decide chooses what to do. It never asks to create while something could still show the repository exists.
+// Decide chooses what to do. It never attaches by name or creates while something could still show that
+// another repository has the name.
 func Decide(f Facts) Action {
 	pinned := f.AnnotatedRepository
 	if pinned == "" {
@@ -128,38 +134,65 @@ func Decide(f Facts) Action {
 		return Action{Kind: NeedAttachable}
 	}
 
+	if pinned != "" {
+		i := slices.IndexFunc(f.Attachable, func(r futo.Repository) bool { return r.ID == pinned })
+		if i < 0 {
+			return refuse(ReasonRepositoryNotFound, "repository %s isn't in the account, or can't be served", pinned)
+		}
+		return attach(f, f.Attachable[i])
+	}
+
 	var candidates []futo.Repository
 	for _, repo := range f.Attachable {
-		if (pinned != "" && repo.ID == pinned) || (pinned == "" && repo.Name == f.Name) {
+		if repo.Name == f.Name {
 			candidates = append(candidates, repo)
 		}
 	}
-	switch {
-	case len(candidates) > 1:
+	if len(candidates) > 1 {
 		return refuse(ReasonAmbiguousRepository, "%d repositories are named %q", len(candidates), f.Name)
-	case len(candidates) == 1:
-		if f.HasSource && candidates[0].AppendOnly {
-			return refuse(ReasonAppendOnly, "repository %s is append-only, which a ReplicationSource can't prune", candidates[0].ID)
-		}
-		if f.CreateHeldOff {
-			return refuse(ReasonCreatePending, "an earlier create for %q may still be running", f.Name)
-		}
-		return Action{Kind: Attach, RepositoryID: candidates[0].ID}
-	case pinned != "":
-		return refuse(ReasonRepositoryNotFound, "repository %s isn't in the account, or can't be served", pinned)
-	case !f.HasSource:
+	}
+	if len(candidates) == 0 && !f.HasSource {
 		return refuse(ReasonRestoreOnly, "no repository named %q, and only ReplicationDestinations name this Secret", f.Name)
-	case f.CreateHeldOff:
-		return refuse(ReasonCreatePending, "an earlier create for %q may still be running", f.Name)
 	}
 
-	if f.Names == nil {
-		return Action{Kind: NeedNames}
+	if f.All == nil {
+		return Action{Kind: NeedAll}
 	}
-	if slices.Contains(f.Names, f.Name) {
+	for _, endpoint := range f.Endpoints {
+		if !slices.ContainsFunc(f.All, func(r futo.Repository) bool { return r.ID == endpoint.RepositoryID }) {
+			return refuse(ReasonIncompleteListing, "the repository list leaves out repository %s of endpoint %q, so it can't show that no other repository is named %q", endpoint.RepositoryID, endpoint.Name, f.Name)
+		}
+	}
+	named := 0
+	for _, repo := range f.All {
+		if repo.Name == f.Name {
+			named++
+		}
+	}
+
+	if len(candidates) == 1 {
+		if named != 1 {
+			return refuse(ReasonAmbiguousRepository, "%d repositories are named %q, and only one of them can be attached", named, f.Name)
+		}
+		return attach(f, candidates[0])
+	}
+	if named > 0 {
 		return refuse(ReasonNameTaken, "a repository named %q exists but can't be attached; another endpoint or this instance's own backups use it", f.Name)
 	}
+	if f.CreateHeldOff || f.NewRepositoriesHeldOff {
+		return refuse(ReasonCreatePending, "an earlier create for %q may still be running", f.Name)
+	}
 	return Action{Kind: Create}
+}
+
+func attach(f Facts, repo futo.Repository) Action {
+	if f.HasSource && repo.AppendOnly {
+		return refuse(ReasonAppendOnly, "repository %s is append-only, which a ReplicationSource can't prune", repo.ID)
+	}
+	if f.CreateHeldOff {
+		return refuse(ReasonCreatePending, "an earlier create for %q may still be running", f.Name)
+	}
+	return Action{Kind: Attach, RepositoryID: repo.ID}
 }
 
 func decideExisting(f Facts, endpoint futo.Endpoint, pinned string) Action {
@@ -175,9 +208,12 @@ func decideExisting(f Facts, endpoint futo.Endpoint, pinned string) Action {
 	if f.Shared != nil && f.Shared.EndpointID == endpoint.ID && !f.Shared.Wrong {
 		return Action{Kind: Copy, Endpoint: endpoint, Secret: f.Shared.Secret}
 	}
+	if f.RotationStopped != nil {
+		return Action{Kind: Refuse, Refusal: f.RotationStopped}
+	}
 	heldWrong := f.Held != nil && f.Held.EndpointID == endpoint.ID && f.Held.Wrong
-	if heldWrong && f.RotationBlocked != nil {
-		return Action{Kind: Refuse, Refusal: f.RotationBlocked}
+	if heldWrong && f.RotationLimited != nil {
+		return Action{Kind: Refuse, Refusal: f.RotationLimited}
 	}
 	return Action{Kind: Rotate, Endpoint: endpoint}
 }

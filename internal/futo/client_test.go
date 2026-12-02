@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"slices"
 	"testing"
 
 	"github.com/bo0tzz/volsync-futo-backups/internal/futo"
@@ -90,20 +91,20 @@ func TestRepositoryListings(t *testing.T) {
 		t.Errorf("attachable = %+v", attachable)
 	}
 
-	names, err := client.RepositoryNames(ctx)
+	all, err := client.ListRepositories(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(names) != 3 {
-		t.Errorf("names = %v", names)
+	if len(all) != 3 || !slices.Contains(all, futo.Repository{ID: served, Name: "served"}) || !slices.Contains(all, futo.Repository{ID: free, Name: "free", AppendOnly: true}) {
+		t.Errorf("all = %+v", all)
 	}
 
 	server.Set(func(s *futotest.Server) { s.CloudDown = true })
 	if _, err := client.ListAttachableRepositories(ctx); !futo.HasStatus(err, http.StatusBadGateway) {
 		t.Errorf("attachable with the cloud down: %v", err)
 	}
-	if names, err := client.RepositoryNames(ctx); err != nil || len(names) != 0 {
-		t.Errorf("names with the cloud down = %v, %v; the standalone swallows the error", names, err)
+	if all, err := client.ListRepositories(ctx); err != nil || len(all) != 1 || all[0].Name != "own" {
+		t.Errorf("all with the cloud down = %+v, %v; the standalone leaves out what it can't fetch", all, err)
 	}
 }
 

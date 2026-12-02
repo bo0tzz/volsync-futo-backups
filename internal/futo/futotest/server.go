@@ -51,7 +51,8 @@ type Server struct {
 	RequiresAuthentication bool
 	// EndpointsEnabled is whether the standalone serves restic endpoints.
 	EndpointsEnabled bool
-	// ListenerRunning is whether the API reports a listener port.
+	// ListenerRunning is whether the listener runs. When it doesn't, the API reports no port, the listener
+	// drops every connection, and rotations are saved but fail with 503.
 	ListenerRunning bool
 	// ListenerLoaded is whether the listener has its endpoints; until then it rejects every credential.
 	ListenerLoaded bool
@@ -286,13 +287,16 @@ func (s *Server) listAttachable(w http.ResponseWriter) {
 
 func (s *Server) listRepositories(w http.ResponseWriter) {
 	repos := []map[string]any{}
-	if !s.CloudDown {
-		for _, r := range s.repositories {
-			repos = append(repos, map[string]any{
-				"id": r.ID, "name": r.Name, "worm": r.AppendOnly, "siteCode": nil, "storageClusterCode": nil,
-				"metrics": map[string]any{"sizeBytes": 0},
-			})
+	for _, r := range s.repositories {
+		// The standalone logs and leaves out what it can't fetch from FUTO Backups, but lists its own backups
+		// from its database.
+		if s.CloudDown && !r.InstanceBackup {
+			continue
 		}
+		repos = append(repos, map[string]any{
+			"id": r.ID, "name": r.Name, "worm": r.AppendOnly, "siteCode": nil, "storageClusterCode": nil,
+			"metrics": map[string]any{"sizeBytes": 0},
+		})
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"repositories": repos})
 }
@@ -372,6 +376,9 @@ func (s *Server) serveListener(w http.ResponseWriter, r *http.Request) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
+	if !s.ListenerRunning {
+		panic(http.ErrAbortHandler)
+	}
 	name, secret, _ := r.BasicAuth()
 	endpoint := s.endpointByName(name)
 	hash := sha256.Sum256([]byte(secret))

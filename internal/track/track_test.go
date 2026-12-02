@@ -14,10 +14,10 @@ func (c *clock) advance(d time.Duration) { c.t = c.t.Add(d) }
 
 func newTracker() (*Tracker, *clock) {
 	c := &clock{t: time.Date(2026, 12, 3, 0, 0, 0, 0, time.UTC)}
-	return &Tracker{Now: c.now}, c
+	return New(c.now), c
 }
 
-func TestWrongNeedsTimeAndProbes(t *testing.T) {
+func TestWrongNeedsRejectionsSpanningTheInterval(t *testing.T) {
 	tr, c := newTracker()
 	tr.Observe("e", "s", futo.ProbeRejected)
 	tr.Observe("e", "s", futo.ProbeRejected)
@@ -32,14 +32,28 @@ func TestWrongNeedsTimeAndProbes(t *testing.T) {
 	if !tr.Wrong("e", "s") {
 		t.Fatal("not wrong after three rejections over two minutes")
 	}
+}
 
-	tr2, c2 := newTracker()
+func TestWaitingDoesNotMakeRejectionsSpan(t *testing.T) {
+	tr, c := newTracker()
 	for range 5 {
-		tr2.Observe("e", "s", futo.ProbeRejected)
+		tr.Observe("e", "s", futo.ProbeRejected)
 	}
-	c2.advance(30 * time.Second)
-	if tr2.Wrong("e", "s") {
+	c.advance(30 * time.Second)
+	if tr.Wrong("e", "s") {
 		t.Fatal("wrong within the first minute")
+	}
+	c.advance(time.Hour)
+	if tr.Wrong("e", "s") {
+		t.Fatal("wrong without a rejection after the first minute")
+	}
+	tr.Observe("e", "s", futo.ProbeUnknown)
+	if tr.Wrong("e", "s") {
+		t.Fatal("an unknown probe counted as a rejection")
+	}
+	tr.Observe("e", "s", futo.ProbeRejected)
+	if !tr.Wrong("e", "s") {
+		t.Fatal("not wrong after a rejection a minute after the first")
 	}
 }
 
@@ -55,7 +69,7 @@ func TestAcceptanceResets(t *testing.T) {
 	}
 }
 
-func TestUnknownChangesNothing(t *testing.T) {
+func TestUnknownKeepsRejections(t *testing.T) {
 	tr, c := newTracker()
 	tr.Observe("e", "s", futo.ProbeRejected)
 	tr.Observe("e", "s", futo.ProbeUnknown)
@@ -69,38 +83,63 @@ func TestUnknownChangesNothing(t *testing.T) {
 
 func TestCredentialsAreSeparate(t *testing.T) {
 	tr, c := newTracker()
-	for range 3 {
-		tr.Observe("e", "old", futo.ProbeRejected)
-	}
+	tr.Observe("e", "old", futo.ProbeRejected)
+	tr.Observe("e", "old", futo.ProbeRejected)
 	c.advance(2 * time.Minute)
+	tr.Observe("e", "old", futo.ProbeRejected)
 	if !tr.Wrong("e", "old") || tr.Wrong("e", "new") || tr.Wrong("other", "old") {
 		t.Fatal("rejections leaked between credentials")
 	}
 }
 
-func TestRotationLimits(t *testing.T) {
+func rejectUntilWrong(tr *Tracker, c *clock, endpointID, secret string) {
+	for range ConfirmProbes {
+		tr.Observe(endpointID, secret, futo.ProbeRejected)
+		c.advance(ConfirmAfter)
+	}
+}
+
+func TestRotationLimited(t *testing.T) {
 	tr, c := newTracker()
-	if tr.RotationBlocked("e") != nil {
-		t.Fatal("blocked before any rotation")
+	if tr.RotationLimited("e") != nil {
+		t.Fatal("limited before any rotation")
 	}
 	tr.Rotated("e", "new")
-	if r := tr.RotationBlocked("e"); r == nil || r.Reason != ReasonRotationLimited {
-		t.Fatalf("RotationBlocked() right after a rotation = %+v", r)
+	if r := tr.RotationLimited("e"); r == nil || r.Reason != ReasonRotationLimited {
+		t.Fatalf("RotationLimited() right after a rotation = %+v", r)
+	}
+	if tr.RotationLimited("other") != nil {
+		t.Fatal("another endpoint is limited")
 	}
 	c.advance(RotationInterval)
-	if r := tr.RotationBlocked("e"); r != nil {
-		t.Fatalf("RotationBlocked() an interval later = %+v", r)
+	if r := tr.RotationLimited("e"); r != nil {
+		t.Fatalf("RotationLimited() an interval later = %+v", r)
+	}
+	if tr.RotationStopped("e") != nil {
+		t.Fatal("stopped without any rejection")
+	}
+}
+
+func TestRotationStopped(t *testing.T) {
+	tr, c := newTracker()
+	tr.Rotated("e", "old")
+	rejectUntilWrong(tr, c, "e", "unrelated")
+	if tr.RotationStopped("e") != nil {
+		t.Fatal("stopped by rejections of a credential the rotation didn't return")
 	}
 
-	tr.Rotated("e", "newer")
-	for range 3 {
-		tr.Observe("e", "newer", futo.ProbeRejected)
-		c.advance(time.Minute)
+	tr.Rotated("e", "new")
+	rejectUntilWrong(tr, c, "e", "new")
+	if r := tr.RotationStopped("e"); r == nil || r.Reason != ReasonRotationStopped {
+		t.Fatalf("RotationStopped() after the rotation's own credential was rejected = %+v", r)
 	}
-	tr.Observe("e", "newer", futo.ProbeRejected)
-	c.advance(RotationInterval)
-	if r := tr.RotationBlocked("e"); r == nil || r.Reason != ReasonRotationStopped {
-		t.Fatalf("RotationBlocked() after the rotation's own credential was rejected = %+v", r)
+	tr.Rotated("e", "newer")
+	c.advance(24 * time.Hour)
+	if tr.RotationStopped("e") == nil {
+		t.Fatal("a later rotation or time cleared the stop")
+	}
+	if tr.RotationStopped("other") != nil {
+		t.Fatal("another endpoint is stopped")
 	}
 }
 
@@ -115,6 +154,21 @@ func TestCreateHoldOff(t *testing.T) {
 	}
 	c.advance(CreateHoldOff)
 	if tr.CreateHeldOff("n") {
+		t.Fatal("still held off after the hold-off")
+	}
+}
+
+func TestNewRepositoriesHeldOffAfterStart(t *testing.T) {
+	tr, c := newTracker()
+	if !tr.NewRepositoriesHeldOff() {
+		t.Fatal("not held off at start")
+	}
+	c.advance(CreateHoldOff - time.Second)
+	if !tr.NewRepositoriesHeldOff() {
+		t.Fatal("not held off just before the hold-off ends")
+	}
+	c.advance(time.Second)
+	if tr.NewRepositoriesHeldOff() {
 		t.Fatal("still held off after the hold-off")
 	}
 }

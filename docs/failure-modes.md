@@ -8,7 +8,8 @@ against that.
 Repository lookup order, referenced throughout:
 
 1. An endpoint with our exact name exists on the instance → use it.
-2. Exactly one unserved repository in the account has our exact name → attach it by `repositoryId`.
+2. Exactly one repository in the account has our exact name, and no endpoint serves it → attach it by
+   `repositoryId`.
 3. Otherwise → create.
 
 A repository ID pinned by annotation or recorded on the Secret short-circuits this: only that repository
@@ -46,13 +47,14 @@ rebuild reapplies the same name.
 | Scenario | Outcome without a guard | Guard |
 |---|---|---|
 | API error, timeout, 502, or 400 "not connected" during a lookup | Read as "not found" → create | Invariant 1 |
-| Create times out after the server did it | Retry, or worse, a retry under another name; the new repository then looks like an ordinary existing one | Retry with the same name → 409 → step 1 → rotate. The `CreatingRepository` Warning was emitted before the call. For 10 minutes after a create with an unknown outcome, only look for its result: with several standalone replicas a retry could create a second repository |
+| Create times out after the server did it | Retry, or worse, a retry under another name; the new repository then looks like an ordinary existing one | Retry with the same name → 409 → step 1 → rotate. The `CreatingRepository` Warning was emitted before the call. For 10 minutes after a create with an unknown outcome, only look for its result: with several standalone replicas a retry could create a second repository. That isn't remembered across a restart, so nothing is created in the operator's first 10 minutes |
 | Create returns 409 because the repository is already served under another name | Endless retries | Find the endpoint serving the repository; refuse |
 | Endpoint deleted, repository renamed, Secret still there | Step 2 misses it → blank, and the Secret's recorded repository is overwritten | The Secret's `repository-id` acts as a pin: attach only that repository, never create |
 | Attached or existing repository is append-only | `forget` and prune fail on every RS run | Refuse when an RS names the Secret, before rotating, copying or attaching anything; restores are fine |
 | Server created the cloud repository, then failed to insert the endpoint row | Orphan repository with our name | Step 2 attaches it |
 | Repository renamed in the FUTO web app (`PATCH /repositories/:id`) and the endpoint is gone | Step 2 misses it → blank | Invariant 7 keeps step 1 alive; optional `repositoryId` pin |
-| Repository served by an endpoint under another name (e.g. a hand-made "restore-x" for grabbing files on a laptop) | Hidden from `/repositories` → blank | Before creating, list every repository with `GET /repository`, which includes served ones; a repository with our name vetoes the create. That listing swallows backend errors, so only a match counts |
+| Repository served by an endpoint under another name (e.g. a hand-made "restore-x" for grabbing files on a laptop) | Hidden from `/repositories` → blank, or an empty orphan with our name attached instead | Before attaching by name or creating, list every repository with `GET /repository`, which includes served ones. A served repository with our name vetoes the create and makes attaching by name ambiguous |
+| `GET /repository` hits a FUTO Backups error after `/repositories` succeeded | The standalone logs the error and leaves those repositories out, so a served repository with our name vanishes → blank | The listing only counts if it includes the repository of every endpoint the instance lists; otherwise refuse |
 | Two or more repositories with our exact name | Arbitrary pick | Refuse and emit an Event |
 | Only RDs reference the Secret (restore-only) | Blank repository restored into a PVC | RD-only never creates; attach or rotate only. This can't deadlock a new app: the RS object exists even while it waits on the PVC |
 | Repository deleted from the account while our endpoint still points at it | Movers fail (restic-proxy answers 404); a "helpful" recreate would make it blank | Never recreate automatically. An authenticated `GET /config` returning "no such repository" → Event. A pinned repository that 404s on attach → refuse |
@@ -64,8 +66,8 @@ rebuild reapplies the same name.
 | Secret missing or incomplete, and the endpoint exists | No credential | Rotate; we're the only holder |
 | Crash between create/rotate and writing the Secret | The plaintext, returned only once, is lost | Next reconcile rotates. Converges |
 | Rotate returns 503 ("saved, but the listener is offline") | The rotation happened; the new secret was never returned | Treat it as lost; rotate again once the listener is healthy |
-| A 401 from 22677 that isn't about our secret: the listener serves for a moment before it has loaded its endpoint table, a second standalone replica can lag a rotation by seconds, and a rejected cloud token also comes back as 401 | Needless rotations | Rotate only on a 401 that carries `WWW-Authenticate: Basic realm="restic"` (a rejected cloud token doesn't), for an endpoint the API lists, and that repeats across probes spread over a minute or so. A false positive costs one unnecessary rotation |
-| The restic URL leads to a different listener than the API (explicit URLs pointing at two instances) | Every rotation is rejected too: a rotation storm | At most one automatic rotation per endpoint per hour. If a rotation's own credential is rejected too, stop rotating that endpoint and refuse |
+| A 401 from 22677 that isn't about our secret: the listener serves for a moment before it has loaded its endpoint table, a second standalone replica can lag a rotation by seconds, and a rejected cloud token also comes back as 401 | Needless rotations | Rotate only on a 401 that carries `WWW-Authenticate: Basic realm="restic"` (a rejected cloud token doesn't), for an endpoint the API lists, and only after three rejections, the first and the last a minute apart, with no success in between. A false positive costs one unnecessary rotation |
+| The restic URL leads to a different listener than the API (explicit URLs pointing at two instances) | Every rotation is rejected too: a rotation storm | At most one rotation away from a wrong credential per endpoint per hour. If a rotation's own credential is rejected too, stop every rotation of that endpoint, even for a Secret without a credential, and refuse |
 | `--restic-url` copied from an endpoint's full URL, with its name and secret in it | restic ignores `RESTIC_REST_*` when the URL has credentials: every mover uses that one endpoint | Reject a restic URL with a user or password |
 | Writing the Secret fails after a rotation (conflict) | Another rotation, then another | Retry the write with the credential held in memory; a write failure never rotates |
 | Two Secrets claim one endpoint (override annotation across namespaces, migrations) | Rotation ping-pong | Before rotating, copy the secret from another managed Secret for the same endpoint. One Secret reconciles at a time, so two can't rotate concurrently. Still at most one RS |

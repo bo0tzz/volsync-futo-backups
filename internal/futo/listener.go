@@ -107,7 +107,10 @@ func (l *Listener) Probe(ctx context.Context, name, secret string) (Probe, error
 	case resp.StatusCode == http.StatusOK:
 		return ProbeWorks, nil
 	case resp.StatusCode == http.StatusNotFound:
-		body, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
+		body, err := io.ReadAll(io.LimitReader(resp.Body, 4096))
+		if err != nil {
+			return ProbeUnknown, fmt.Errorf("GET config: reading response: %w", err)
+		}
 		if strings.Contains(string(body), "no such repository") {
 			return ProbeRepositoryGone, nil
 		}

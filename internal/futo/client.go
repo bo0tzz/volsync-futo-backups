@@ -152,12 +152,15 @@ func (c *Client) ListAttachableRepositories(ctx context.Context) ([]Repository, 
 	return repos, nil
 }
 
-// RepositoryNames lists the names of repositories in the account, including those already served by an
-// endpoint. The standalone leaves out what it fails to fetch, so a name missing from the answer proves nothing.
-func (c *Client) RepositoryNames(ctx context.Context) ([]string, error) {
+// ListRepositories lists repositories in the account, including those already served by an endpoint. The
+// standalone leaves out what it fails to fetch from FUTO Backups, so a repository missing from the answer
+// proves nothing on its own. IDs of repositories the instance backs up to are its own, not the account's.
+func (c *Client) ListRepositories(ctx context.Context) ([]Repository, error) {
 	var resp struct {
 		Repositories *[]struct {
+			ID   *string `json:"id"`
 			Name *string `json:"name"`
+			Worm *bool   `json:"worm"`
 		} `json:"repositories"`
 	}
 	if err := c.do(ctx, http.MethodGet, "/api/futo-backups/repository", nil, http.StatusOK, &resp); err != nil {
@@ -166,14 +169,14 @@ func (c *Client) RepositoryNames(ctx context.Context) ([]string, error) {
 	if resp.Repositories == nil {
 		return nil, missing("repositories")
 	}
-	names := make([]string, 0, len(*resp.Repositories))
+	repos := make([]Repository, 0, len(*resp.Repositories))
 	for i, r := range *resp.Repositories {
-		if r.Name == nil {
-			return nil, fmt.Errorf("repositories[%d]: %w", i, missing("name"))
+		if r.ID == nil || *r.ID == "" || r.Name == nil || r.Worm == nil {
+			return nil, fmt.Errorf("repositories[%d]: %w", i, missing("id, name or worm"))
 		}
-		names = append(names, *r.Name)
+		repos = append(repos, Repository{ID: *r.ID, Name: *r.Name, AppendOnly: *r.Worm})
 	}
-	return names, nil
+	return repos, nil
 }
 
 // CreateEndpoint creates the endpoint name, serving repositoryID, or a new repository named name if

@@ -9,13 +9,17 @@ import (
 const name = "c_ns_s"
 
 var (
-	ours      = futo.Endpoint{ID: "e1", Name: name, RepositoryID: "r1"}
-	other     = futo.Endpoint{ID: "e2", Name: "laptop", RepositoryID: "r2"}
-	worm      = futo.Endpoint{ID: "e3", Name: name, RepositoryID: "r3", AppendOnly: true}
-	blocked   = &Refusal{Reason: "RotationLimited", Message: "rotated less than an hour ago"}
+	ours    = futo.Endpoint{ID: "e1", Name: name, RepositoryID: "r1"}
+	other   = futo.Endpoint{ID: "e2", Name: "laptop", RepositoryID: "r2"}
+	worm    = futo.Endpoint{ID: "e3", Name: name, RepositoryID: "r3", AppendOnly: true}
+	limited = &Refusal{Reason: "RotationLimited", Message: "rotated less than an hour ago"}
+	stopped = &Refusal{Reason: "RotationStopped", Message: "the last rotation didn't help"}
+
 	empty     = []futo.Repository{}
-	noNames   = []string{}
 	unrelated = []futo.Repository{{ID: "r9", Name: "something-else"}}
+	attach7   = []futo.Repository{{ID: "r7", Name: name}, {ID: "r9", Name: "x"}}
+	// all7 is the account as listed, with laptop's repository, r7 and an unrelated one.
+	all7 = []futo.Repository{{ID: "r2", Name: "laptop"}, {ID: "r7", Name: name}, {ID: "r9", Name: "x"}}
 )
 
 func TestDecide(t *testing.T) {
@@ -32,11 +36,17 @@ func TestDecide(t *testing.T) {
 		{name: "rotate a credential for a replaced endpoint ID", facts: Facts{Endpoints: []futo.Endpoint{ours}, Held: &Credential{EndpointID: "old"}}, kind: Rotate},
 		{name: "rotate without a credential", facts: Facts{Endpoints: []futo.Endpoint{ours}}, kind: Rotate},
 		{name: "copy a shared credential", facts: Facts{Endpoints: []futo.Endpoint{ours}, Shared: &Credential{EndpointID: "e1", Secret: "s"}}, kind: Copy},
+		{name: "copy rather than rotate away from a wrong credential", facts: Facts{Endpoints: []futo.Endpoint{ours}, Held: &Credential{EndpointID: "e1", Wrong: true}, Shared: &Credential{EndpointID: "e1", Secret: "s"}}, kind: Copy},
 		{name: "don't copy a wrong shared credential", facts: Facts{Endpoints: []futo.Endpoint{ours}, Shared: &Credential{EndpointID: "e1", Wrong: true}}, kind: Rotate},
 		{name: "don't copy a shared credential for another endpoint ID", facts: Facts{Endpoints: []futo.Endpoint{ours}, Shared: &Credential{EndpointID: "old"}}, kind: Rotate},
-		{name: "rotation blocked", facts: Facts{Endpoints: []futo.Endpoint{ours}, Held: &Credential{EndpointID: "e1", Wrong: true}, RotationBlocked: blocked}, kind: Refuse, reason: "RotationLimited"},
-		{name: "a blocked rotation still gives a Secret without a credential one", facts: Facts{Endpoints: []futo.Endpoint{ours}, RotationBlocked: blocked}, kind: Rotate},
-		{name: "a blocked rotation still keeps a working credential", facts: Facts{Endpoints: []futo.Endpoint{ours}, Held: &Credential{EndpointID: "e1"}, RotationBlocked: blocked}, kind: Keep},
+
+		{name: "limited: no rotation away from a wrong credential", facts: Facts{Endpoints: []futo.Endpoint{ours}, Held: &Credential{EndpointID: "e1", Wrong: true}, RotationLimited: limited}, kind: Refuse, reason: "RotationLimited"},
+		{name: "limited: a Secret without a credential still gets one", facts: Facts{Endpoints: []futo.Endpoint{ours}, RotationLimited: limited}, kind: Rotate},
+		{name: "limited: a credential for an old endpoint ID is replaced", facts: Facts{Endpoints: []futo.Endpoint{ours}, Held: &Credential{EndpointID: "old"}, RotationLimited: limited}, kind: Rotate},
+		{name: "stopped: no rotation at all", facts: Facts{Endpoints: []futo.Endpoint{ours}, RotationStopped: stopped}, kind: Refuse, reason: "RotationStopped"},
+		{name: "stopped: no rotation away from an old endpoint ID", facts: Facts{Endpoints: []futo.Endpoint{ours}, Held: &Credential{EndpointID: "old"}, RotationStopped: stopped}, kind: Refuse, reason: "RotationStopped"},
+		{name: "stopped: a working credential is kept", facts: Facts{Endpoints: []futo.Endpoint{ours}, Held: &Credential{EndpointID: "e1"}, RotationStopped: stopped}, kind: Keep},
+		{name: "stopped: a shared credential is copied", facts: Facts{Endpoints: []futo.Endpoint{ours}, Shared: &Credential{EndpointID: "e1", Secret: "s"}, RotationStopped: stopped}, kind: Copy},
 
 		{name: "endpoint replaced, recorded pin", facts: Facts{Endpoints: []futo.Endpoint{ours}, RecordedRepository: "r0"}, kind: Refuse, reason: ReasonEndpointReplaced},
 		{name: "endpoint replaced, annotated pin", facts: Facts{Endpoints: []futo.Endpoint{ours}, AnnotatedRepository: "r0", Held: &Credential{EndpointID: "e1"}}, kind: Refuse, reason: ReasonEndpointReplaced},
@@ -48,24 +58,44 @@ func TestDecide(t *testing.T) {
 
 		{name: "pinned repository served elsewhere", facts: Facts{Endpoints: []futo.Endpoint{other}, RecordedRepository: "r2"}, kind: Refuse, reason: ReasonServedElsewhere},
 		{name: "pinned needs the attachable list", facts: Facts{RecordedRepository: "r5"}, kind: NeedAttachable},
-		{name: "attach pinned", facts: Facts{RecordedRepository: "r5", Attachable: []futo.Repository{{ID: "r5", Name: "renamed"}}}, kind: Attach, repo: "r5"},
+		{name: "attach pinned without the full list", facts: Facts{RecordedRepository: "r5", Attachable: []futo.Repository{{ID: "r5", Name: "renamed"}}}, kind: Attach, repo: "r5"},
 		{name: "pinned ignores names", facts: Facts{AnnotatedRepository: "r5", HasSource: true, Attachable: []futo.Repository{{ID: "r6", Name: name}}}, kind: Refuse, reason: ReasonRepositoryNotFound},
-		{name: "pinned and missing never creates", facts: Facts{RecordedRepository: "r5", HasSource: true, Attachable: empty, Names: noNames}, kind: Refuse, reason: ReasonRepositoryNotFound},
+		{name: "pinned and missing never creates", facts: Facts{RecordedRepository: "r5", HasSource: true, Attachable: empty, All: empty}, kind: Refuse, reason: ReasonRepositoryNotFound},
 		{name: "pinned append-only with a source", facts: Facts{RecordedRepository: "r5", HasSource: true, Attachable: []futo.Repository{{ID: "r5", AppendOnly: true}}}, kind: Refuse, reason: ReasonAppendOnly},
+		{name: "pinned attach held off", facts: Facts{RecordedRepository: "r5", CreateHeldOff: true, Attachable: []futo.Repository{{ID: "r5"}}}, kind: Refuse, reason: ReasonCreatePending},
+		{name: "pinned attach isn't held off at startup", facts: Facts{RecordedRepository: "r5", NewRepositoriesHeldOff: true, Attachable: []futo.Repository{{ID: "r5"}}}, kind: Attach, repo: "r5"},
 
 		{name: "unpinned needs the attachable list", facts: Facts{HasSource: true}, kind: NeedAttachable},
-		{name: "attach by name", facts: Facts{HasSource: true, Attachable: []futo.Repository{{ID: "r7", Name: name}, {ID: "r9", Name: "x"}}}, kind: Attach, repo: "r7"},
-		{name: "attach by name for restores", facts: Facts{Attachable: []futo.Repository{{ID: "r7", Name: name}}}, kind: Attach, repo: "r7"},
-		{name: "ambiguous names", facts: Facts{HasSource: true, Attachable: []futo.Repository{{ID: "r7", Name: name}, {ID: "r8", Name: name}}}, kind: Refuse, reason: ReasonAmbiguousRepository},
-		{name: "append-only by name with a source", facts: Facts{HasSource: true, Attachable: []futo.Repository{{ID: "r7", Name: name, AppendOnly: true}}}, kind: Refuse, reason: ReasonAppendOnly},
-		{name: "attach held off", facts: Facts{HasSource: true, CreateHeldOff: true, Attachable: []futo.Repository{{ID: "r7", Name: name}}}, kind: Refuse, reason: ReasonCreatePending},
+		{name: "attach by name needs the full list", facts: Facts{HasSource: true, Attachable: attach7}, kind: NeedAll},
+		{name: "attach by name", facts: Facts{HasSource: true, Endpoints: []futo.Endpoint{other}, Attachable: attach7, All: all7}, kind: Attach, repo: "r7"},
+		{name: "attach by name for restores", facts: Facts{Attachable: attach7, All: all7}, kind: Attach, repo: "r7"},
+		{name: "attach by name isn't held off at startup", facts: Facts{HasSource: true, NewRepositoriesHeldOff: true, Attachable: attach7, All: all7}, kind: Attach, repo: "r7"},
+		{name: "ambiguous attachable names", facts: Facts{HasSource: true, Attachable: []futo.Repository{{ID: "r7", Name: name}, {ID: "r8", Name: name}}}, kind: Refuse, reason: ReasonAmbiguousRepository},
+		{
+			name:  "a served repository with the name makes attaching by name ambiguous",
+			facts: Facts{HasSource: true, Endpoints: []futo.Endpoint{{ID: "e4", Name: "restore-x", RepositoryID: "r4"}}, Attachable: attach7, All: append([]futo.Repository{{ID: "r4", Name: name}}, all7...)},
+			kind:  Refuse, reason: ReasonAmbiguousRepository,
+		},
+		{name: "append-only by name with a source", facts: Facts{HasSource: true, Attachable: []futo.Repository{{ID: "r7", Name: name, AppendOnly: true}}, All: []futo.Repository{{ID: "r7", Name: name}}}, kind: Refuse, reason: ReasonAppendOnly},
+		{name: "attach held off", facts: Facts{HasSource: true, CreateHeldOff: true, Attachable: attach7, All: all7}, kind: Refuse, reason: ReasonCreatePending},
 
-		{name: "restore-only never creates", facts: Facts{Attachable: unrelated, Names: noNames}, kind: Refuse, reason: ReasonRestoreOnly},
-		{name: "create needs all names", facts: Facts{HasSource: true, Attachable: unrelated}, kind: NeedNames},
-		{name: "a served repository with the name vetoes create", facts: Facts{HasSource: true, Attachable: unrelated, Names: []string{"something-else", name}}, kind: Refuse, reason: ReasonNameTaken},
-		{name: "create held off", facts: Facts{HasSource: true, CreateHeldOff: true, Attachable: empty, Names: noNames}, kind: Refuse, reason: ReasonCreatePending},
-		{name: "create", facts: Facts{HasSource: true, Attachable: unrelated, Names: []string{"something-else"}}, kind: Create},
-		{name: "another endpoint doesn't stop a create", facts: Facts{HasSource: true, Endpoints: []futo.Endpoint{other}, Attachable: empty, Names: []string{"laptop"}}, kind: Create},
+		{name: "restore-only never creates", facts: Facts{Attachable: unrelated, All: unrelated}, kind: Refuse, reason: ReasonRestoreOnly},
+		{name: "create needs the full list", facts: Facts{HasSource: true, Attachable: unrelated}, kind: NeedAll},
+		{name: "a served repository with the name vetoes create", facts: Facts{HasSource: true, Endpoints: []futo.Endpoint{other}, Attachable: unrelated, All: []futo.Repository{{ID: "r2", Name: name}}}, kind: Refuse, reason: ReasonNameTaken},
+		{
+			name:  "a listing without an endpoint's repository can't show the name is free",
+			facts: Facts{HasSource: true, Endpoints: []futo.Endpoint{other}, Attachable: unrelated, All: unrelated},
+			kind:  Refuse, reason: ReasonIncompleteListing,
+		},
+		{
+			name:  "a listing without an endpoint's repository can't show attaching by name is unambiguous",
+			facts: Facts{HasSource: true, Endpoints: []futo.Endpoint{other}, Attachable: attach7, All: []futo.Repository{{ID: "r7", Name: name}}},
+			kind:  Refuse, reason: ReasonIncompleteListing,
+		},
+		{name: "create held off", facts: Facts{HasSource: true, CreateHeldOff: true, Attachable: empty, All: empty}, kind: Refuse, reason: ReasonCreatePending},
+		{name: "create held off at startup", facts: Facts{HasSource: true, NewRepositoriesHeldOff: true, Attachable: empty, All: empty}, kind: Refuse, reason: ReasonCreatePending},
+		{name: "create", facts: Facts{HasSource: true, Attachable: unrelated, All: unrelated}, kind: Create},
+		{name: "create alongside another endpoint", facts: Facts{HasSource: true, Endpoints: []futo.Endpoint{other}, Attachable: empty, All: []futo.Repository{{ID: "r2", Name: "laptop"}}}, kind: Create},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -84,16 +114,16 @@ func TestDecide(t *testing.T) {
 	}
 }
 
-// TestNeverCreatesWithoutBothListings walks every combination of the boolean facts and checks the invariant
-// that a create only follows a complete look at the account.
-func TestNeverCreatesWithoutBothListings(t *testing.T) {
-	for mask := range 1 << 6 {
-		f := Facts{Name: name, HasSource: mask&1 != 0, CreateHeldOff: mask&2 != 0}
+// TestNeverCreatesWithoutACompleteLook walks combinations of the facts and checks the invariant that a create
+// only follows a complete look at the account.
+func TestNeverCreatesWithoutACompleteLook(t *testing.T) {
+	for mask := range 1 << 8 {
+		f := Facts{Name: name, HasSource: mask&1 != 0, CreateHeldOff: mask&2 != 0, NewRepositoriesHeldOff: mask&128 != 0}
 		if mask&4 != 0 {
 			f.Attachable = empty
 		}
 		if mask&8 != 0 {
-			f.Names = noNames
+			f.All = empty
 		}
 		if mask&16 != 0 {
 			f.RecordedRepository = "r1"
@@ -101,11 +131,18 @@ func TestNeverCreatesWithoutBothListings(t *testing.T) {
 		if mask&32 != 0 {
 			f.Endpoints = []futo.Endpoint{other}
 		}
+		if mask&64 != 0 && f.All != nil {
+			f.All = []futo.Repository{{ID: "r2", Name: "laptop"}}
+		}
 		got := Decide(f)
 		if got.Kind != Create {
 			continue
 		}
-		if f.Attachable == nil || f.Names == nil || !f.HasSource || f.CreateHeldOff || f.RecordedRepository != "" {
+		complete := f.All != nil
+		for _, e := range f.Endpoints {
+			complete = complete && len(f.All) > 0 && f.All[0].ID == e.RepositoryID
+		}
+		if f.Attachable == nil || !complete || !f.HasSource || f.CreateHeldOff || f.NewRepositoriesHeldOff || f.RecordedRepository != "" {
 			t.Errorf("Decide(%+v) = Create", f)
 		}
 	}
