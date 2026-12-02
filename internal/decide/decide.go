@@ -29,8 +29,10 @@ type Facts struct {
 	Attachable []futo.Repository
 	// All is every repository in the account as the standalone lists it, or nil if not fetched.
 	All []futo.Repository
-	// EndpointsAfter is the instance's endpoints listed again after All, or nil if not fetched.
-	EndpointsAfter []futo.Endpoint
+	// EndpointsAfter and AttachableAfter are the endpoints and attachable repositories listed again after All,
+	// or nil if not fetched.
+	EndpointsAfter  []futo.Endpoint
+	AttachableAfter []futo.Repository
 	// CreateHeldOff is set while a create for Name with an unknown outcome may still be running.
 	CreateHeldOff bool
 	// NewRepositoriesHeldOff is set while a create from before the operator started may still be running.
@@ -67,14 +69,14 @@ const (
 	NeedAttachable
 	// NeedAll means Facts.All must be fetched first.
 	NeedAll
-	// NeedEndpointsAfter means Facts.EndpointsAfter must be fetched, after Facts.All.
-	NeedEndpointsAfter
+	// NeedListsAgain means Facts.EndpointsAfter and Facts.AttachableAfter must be fetched, after Facts.All.
+	NeedListsAgain
 	// Refuse means doing nothing; the Refusal says why.
 	Refuse
 )
 
 func (k Kind) String() string {
-	return [...]string{"Keep", "Copy", "Rotate", "Attach", "Create", "NeedAttachable", "NeedAll", "NeedEndpointsAfter", "Refuse"}[k]
+	return [...]string{"Keep", "Copy", "Rotate", "Attach", "Create", "NeedAttachable", "NeedAll", "NeedListsAgain", "Refuse"}[k]
 }
 
 // Reasons for refusing.
@@ -161,11 +163,11 @@ func Decide(f Facts) Action {
 	if f.All == nil {
 		return Action{Kind: NeedAll}
 	}
-	if f.EndpointsAfter == nil {
-		return Action{Kind: NeedEndpointsAfter}
+	if f.EndpointsAfter == nil || f.AttachableAfter == nil {
+		return Action{Kind: NeedListsAgain}
 	}
-	if !sameEndpoints(f.Endpoints, f.EndpointsAfter) {
-		return refuse(ReasonIncompleteListing, "the instance's endpoints changed while looking for repositories named %q", f.Name)
+	if !sameElements(f.Endpoints, f.EndpointsAfter) || !sameElements(f.Attachable, f.AttachableAfter) {
+		return refuse(ReasonIncompleteListing, "the instance's endpoints or attachable repositories changed while looking for repositories named %q", f.Name)
 	}
 	if gap := incomplete(f); gap != "" {
 		return refuse(ReasonIncompleteListing, "the repository list %s, so it can't show which repositories are named %q", gap, f.Name)
@@ -192,14 +194,17 @@ func Decide(f Facts) Action {
 	return Action{Kind: Create}
 }
 
-func sameEndpoints(a, b []futo.Endpoint) bool {
-	return len(a) == len(b) && !slices.ContainsFunc(a, func(e futo.Endpoint) bool { return !slices.Contains(b, e) })
+// sameElements reports whether a and b, which have no duplicates, hold the same elements.
+func sameElements[T comparable](a, b []T) bool {
+	return len(a) == len(b) && !slices.ContainsFunc(a, func(x T) bool { return !slices.Contains(b, x) })
 }
 
 // incomplete says how f.All may be missing what FUTO Backups failed to return, or "". The standalone lists
 // everything it got from FUTO Backups, or nothing from it and its own backups from its database as offline.
-// Every attachable repository and every endpoint's repository is in FUTO Backups. The endpoints were the same
-// before Attachable and after All, so any repository Attachable left out for being served is one of theirs.
+// Every attachable repository and every endpoint's repository is in FUTO Backups. Attachable leaves out
+// repositories that endpoints serve and that the instance backs up to; both lists were the same before and
+// after All, so a repository it left out is either an endpoint's, or was the instance's own backup when All
+// was listed, and so in All.
 func incomplete(f Facts) string {
 	listed := func(id string) bool {
 		return slices.ContainsFunc(f.All, func(r futo.Repository) bool { return r.ID == id })

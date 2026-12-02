@@ -26,7 +26,7 @@ func TestDecide(t *testing.T) {
 	tests := []struct {
 		name  string
 		facts Facts
-		// unlisted leaves EndpointsAfter unfetched; otherwise a fetched All comes with the same endpoints again.
+		// unlisted leaves the lists after All unfetched; otherwise a fetched All comes with the same lists again.
 		unlisted bool
 		kind     Kind
 		reason   string
@@ -112,7 +112,18 @@ func TestDecide(t *testing.T) {
 			kind:  Refuse, reason: ReasonIncompleteListing,
 		},
 		{name: "an empty listing is complete when nothing is attachable or served", facts: Facts{HasSource: true, Attachable: empty, All: empty}, kind: Create},
-		{name: "the endpoints are listed again after the full list", facts: Facts{HasSource: true, Attachable: unrelated, All: unrelated}, unlisted: true, kind: NeedEndpointsAfter},
+		{name: "the lists are fetched again after the full list", facts: Facts{HasSource: true, Attachable: unrelated, All: unrelated}, unlisted: true, kind: NeedListsAgain},
+		{name: "both lists are needed again", facts: Facts{HasSource: true, Attachable: unrelated, All: unrelated, EndpointsAfter: []futo.Endpoint{}}, unlisted: true, kind: NeedListsAgain},
+		{
+			name:  "a backup registration removed during the lookup makes its repository attachable",
+			facts: Facts{HasSource: true, Attachable: empty, All: empty, AttachableAfter: []futo.Repository{{ID: "r5", Name: name}}},
+			kind:  Refuse, reason: ReasonIncompleteListing,
+		},
+		{
+			name:  "an attachable repository renamed during the lookup",
+			facts: Facts{HasSource: true, Attachable: attach7, All: all7, AttachableAfter: []futo.Repository{{ID: "r7", Name: "renamed"}, {ID: "r9", Name: "x"}}},
+			kind:  Refuse, reason: ReasonIncompleteListing,
+		},
 		{
 			name:  "an endpoint attached during the lookup hides its repository from the attachable list",
 			facts: Facts{HasSource: true, Attachable: empty, All: empty, EndpointsAfter: []futo.Endpoint{{ID: "e4", Name: "restore-x", RepositoryID: "r4"}}},
@@ -139,8 +150,13 @@ func TestDecide(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			tt.facts.Name = name
-			if tt.facts.All != nil && tt.facts.EndpointsAfter == nil && !tt.unlisted {
-				tt.facts.EndpointsAfter = append([]futo.Endpoint{}, tt.facts.Endpoints...)
+			if tt.facts.All != nil && !tt.unlisted {
+				if tt.facts.EndpointsAfter == nil {
+					tt.facts.EndpointsAfter = append([]futo.Endpoint{}, tt.facts.Endpoints...)
+				}
+				if tt.facts.AttachableAfter == nil {
+					tt.facts.AttachableAfter = append([]futo.Repository{}, tt.facts.Attachable...)
+				}
 			}
 			got := Decide(tt.facts)
 			if got.Kind != tt.kind {
@@ -160,7 +176,7 @@ func TestDecide(t *testing.T) {
 // only follows a complete look at the account.
 func TestNeverCreatesWithoutACompleteLook(t *testing.T) {
 	creates := 0
-	for mask := range 1 << 12 {
+	for mask := range 1 << 13 {
 		f := Facts{Name: name, HasSource: mask&1 != 0, CreateHeldOff: mask&2 != 0, NewRepositoriesHeldOff: mask&128 != 0}
 		if mask&4 != 0 {
 			f.Attachable = empty
@@ -185,9 +201,13 @@ func TestNeverCreatesWithoutACompleteLook(t *testing.T) {
 		}
 		if mask&1024 != 0 && f.All != nil {
 			f.EndpointsAfter = append([]futo.Endpoint{}, f.Endpoints...)
+			f.AttachableAfter = append([]futo.Repository{}, f.Attachable...)
 		}
 		if mask&2048 != 0 && f.All != nil {
 			f.EndpointsAfter = []futo.Endpoint{{ID: "e4", Name: "restore-x", RepositoryID: "r4"}}
+		}
+		if mask&4096 != 0 && f.All != nil {
+			f.AttachableAfter = []futo.Repository{{ID: "r5", Name: name}}
 		}
 		if got := Decide(f); got.Kind == Create {
 			creates++
@@ -202,7 +222,7 @@ func TestNeverCreatesWithoutACompleteLook(t *testing.T) {
 }
 
 func completeLook(f Facts) bool {
-	if f.Attachable == nil || f.All == nil || f.EndpointsAfter == nil || !f.HasSource || f.CreateHeldOff || f.NewRepositoriesHeldOff || f.RecordedRepository != "" {
+	if f.Attachable == nil || f.All == nil || f.EndpointsAfter == nil || f.AttachableAfter == nil || !f.HasSource || f.CreateHeldOff || f.NewRepositoriesHeldOff || f.RecordedRepository != "" {
 		return false
 	}
 	if len(f.Endpoints) != len(f.EndpointsAfter) {
@@ -210,6 +230,14 @@ func completeLook(f Facts) bool {
 	}
 	for i := range f.Endpoints {
 		if f.Endpoints[i] != f.EndpointsAfter[i] {
+			return false
+		}
+	}
+	if len(f.Attachable) != len(f.AttachableAfter) {
+		return false
+	}
+	for i := range f.Attachable {
+		if f.Attachable[i] != f.AttachableAfter[i] {
 			return false
 		}
 	}
