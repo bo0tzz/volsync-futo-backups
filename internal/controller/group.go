@@ -5,6 +5,7 @@ import (
 	"fmt"
 
 	volsyncv1alpha1 "github.com/backube/volsync/api/v1alpha1"
+	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/types"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
@@ -117,21 +118,33 @@ func (r *Reconciler) allGroups(ctx context.Context) (map[types.NamespacedName]*g
 	return groups, nil
 }
 
-// writers returns the ReplicationSources, across the cluster, of opted-in Secrets whose endpoint name is
-// name.
+// writers returns the ReplicationSources, across the cluster, that write to the endpoint name: those naming
+// an opted-in Secret whose endpoint name it is, and those naming a managed Secret that holds its credential,
+// opted in or not.
 func (r *Reconciler) writers(ctx context.Context, name string) ([]string, error) {
 	groups, err := r.allGroups(ctx)
 	if err != nil {
 		return nil, err
 	}
+	var managed corev1.SecretList
+	if err := r.List(ctx, &managed, client.MatchingLabels{LabelManagedBy: ManagedBy}); err != nil {
+		return nil, err
+	}
+	holders := map[types.NamespacedName]bool{}
+	for _, s := range managed.Items {
+		if s.Annotations[AnnotationEndpointName] == name {
+			holders[client.ObjectKeyFromObject(&s)] = true
+		}
+	}
 	var writers []string
 	for key, g := range groups {
-		if !g.optedIn() {
-			continue
-		}
-		n, err := g.endpointName(r.ClusterName, key.Namespace, key.Name)
-		if err != nil || n != name {
-			continue
+		if !holders[key] {
+			if !g.optedIn() {
+				continue
+			}
+			if n, err := g.endpointName(r.ClusterName, key.Namespace, key.Name); err != nil || n != name {
+				continue
+			}
 		}
 		for _, s := range g.sources {
 			writers = append(writers, s.Namespace+"/"+s.Name)

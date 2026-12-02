@@ -65,6 +65,9 @@ type Server struct {
 	CloudDown bool
 	// Intercept, if set, answers API requests it returns true for instead of the fake.
 	Intercept func(w http.ResponseWriter, r *http.Request) bool
+	// LoseResponses is how many creates and rotations, from the next one on, take effect but answer 504, as
+	// if the answer was lost.
+	LoseResponses int
 
 	repositories []*Repository
 	endpoints    []*Endpoint
@@ -247,14 +250,25 @@ func (s *Server) serveAPI(w http.ResponseWriter, r *http.Request) {
 		s.listRepositories(w)
 	case path == "/api/futo-backups/restic-endpoint" && r.Method == http.MethodPost:
 		s.calls["create"]++
-		s.create(w, r)
+		s.create(s.maybeLose(w), r)
 	case strings.HasPrefix(path, "/api/futo-backups/restic-endpoint/") && strings.HasSuffix(path, "/secret") && r.Method == http.MethodPost:
 		s.calls["rotate"]++
 		id := strings.TrimSuffix(strings.TrimPrefix(path, "/api/futo-backups/restic-endpoint/"), "/secret")
-		s.rotate(w, id)
+		s.rotate(s.maybeLose(w), id)
 	default:
 		writeError(w, http.StatusNotFound, "Cannot "+r.Method+" "+r.URL.Path)
 	}
+}
+
+// maybeLose returns where a create or rotation writes its answer: w, or, while LoseResponses is positive,
+// nowhere, after answering 504 on w.
+func (s *Server) maybeLose(w http.ResponseWriter) http.ResponseWriter {
+	if s.LoseResponses <= 0 {
+		return w
+	}
+	s.LoseResponses--
+	writeError(w, http.StatusGatewayTimeout, "upstream request timeout")
+	return httptest.NewRecorder()
 }
 
 func (s *Server) listEndpoints(w http.ResponseWriter) {

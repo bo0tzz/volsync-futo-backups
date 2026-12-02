@@ -83,7 +83,7 @@ func (r *Reconciler) patchStatus(ctx context.Context, key types.NamespacedName, 
 	if secret.Labels[LabelManagedBy] != ManagedBy || secret.Annotations[AnnotationStatus] == status {
 		return nil
 	}
-	patch := client.MergeFrom(secret.DeepCopy())
+	patch := client.MergeFromWithOptions(secret.DeepCopy(), client.MergeFromWithOptimisticLock{})
 	if secret.Annotations == nil {
 		secret.Annotations = map[string]string{}
 	}

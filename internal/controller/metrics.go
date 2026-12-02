@@ -9,7 +9,7 @@ import (
 var (
 	repositoriesCreated = prometheus.NewCounter(prometheus.CounterOpts{
 		Name: "volsync_futo_backups_repositories_created_total",
-		Help: "Endpoints created with a new repository.",
+		Help: "Endpoints created with a new repository, counted when the create is sent.",
 	})
 	repositoriesAttached = prometheus.NewCounter(prometheus.CounterOpts{
 		Name: "volsync_futo_backups_repositories_attached_total",

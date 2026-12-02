@@ -126,8 +126,10 @@ standalone's Service queue every managed Secret.
    [Configuration](#configuration)). Stop if any is missing or invalid.
 4. **Check the standalone.** Stop if `requiresAuthentication` is false, if listing endpoints fails, if
    endpoints aren't `enabled`, or if no `port` is reported.
-5. **Count writers.** Across the cluster, more than one ReplicationSource on one endpoint name is refused;
-   see [Limits](#limits) for what that does and doesn't stop.
+5. **Count writers.** Across the cluster, more than one ReplicationSource on one endpoint name is refused.
+   A ReplicationSource writes to an endpoint when it names an opted-in Secret with that endpoint name, or a
+   managed Secret holding its credential, opted in or not. See [Limits](#limits) for what that does and
+   doesn't stop.
 6. **Find the repository.** The repository ID is *pinned* when the annotation sets it or the Secret
    records one. Every call must succeed, or the reconcile stops. Before anything is attached, rotated or
    copied, a repository that's append-only is refused if a ReplicationSource names the Secret: `forget`
@@ -169,8 +171,9 @@ Refusing means emitting a Warning event on the objects that name the Secret, rec
 Secret's status annotation if the Secret exists, and requeueing with backoff. Nothing is created, rotated
 or overwritten, and an existing Secret keeps its credential.
 
-Creating a new repository (6.6) emits a Warning `CreatingRepository` event on every object naming the
-Secret *before* the call, so a create whose answer is lost is still on record.
+Creating a new repository (6.6) writes a Warning `CreatingRepository` event on every object naming the
+Secret *before* the call, so a create whose answer is lost is still on record. If the events can't be
+written, nothing is created.
 
 ### Concurrency
 
@@ -178,9 +181,12 @@ The operator runs one replica with leader election, and reconciles one Secret at
 share an endpoint never rotate it concurrently. The standalone also serialises creates and answers a
 duplicate name with 409.
 
-A rotated or created credential is kept in memory until the Secret holding it is written. A failed write,
-such as a conflict, is retried with the same credential; it never causes another rotation. Only a restart
-of the operator in between loses it, which a later pass recovers from by rotating.
+The latest credential the standalone returned for each endpoint is kept in memory, and copied into a
+Secret that needs one. A failed write, such as a conflict, is retried with the same credential; it never
+causes another rotation. It's kept after the Secret is written, so a Secret on the same endpoint reconciled
+before the cache shows that write copies it instead of rotating. The Secret it was first written to doesn't
+get it back, so deleting that Secret still rotates the endpoint. A restart loses it, which a later pass
+recovers from by rotating.
 
 A create whose outcome is unknown, because it timed out, lost its connection or failed with a 5xx, may
 still be running on the standalone. With several standalone replicas a retry could reach another one, and
@@ -239,7 +245,8 @@ without the header.
 Repeated 401s can also mean the restic URL leads to a different listener than the API, or a standalone
 replica has stopped following changes. Rotating can't fix either, so rotations are bounded. The operator
 rotates an endpoint at most once an hour, also when a Secret has no credential for it, so two things
-fighting over a Secret can't rotate in a loop. If the credential a rotation produced is itself shown to be
+fighting over a Secret can't rotate in a loop. A rotation whose answer is lost counts too, and the
+credential known before it is forgotten, as it may no longer work. If the credential a rotation produced is itself shown to be
 wrong, it stops rotating that endpoint, refuses, and leaves it to a human; restarting the operator clears
 that. Neither limit survives a restart, so a crash-looping operator can rotate once per start.
 

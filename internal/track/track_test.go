@@ -183,18 +183,44 @@ func TestCustomHoldOff(t *testing.T) {
 	}
 }
 
-func TestPending(t *testing.T) {
+func TestKnown(t *testing.T) {
 	tr, _ := newTracker()
-	tr.Hold("e", "s1")
-	if s, ok := tr.Pending("e"); !ok || s != "s1" {
-		t.Fatal("not pending")
+	if _, _, ok := tr.Known("e"); ok {
+		t.Fatal("known before any credential")
 	}
-	tr.Written("e", "s0")
-	if _, ok := tr.Pending("e"); !ok {
-		t.Fatal("writing another secret released the pending one")
+	tr.Remember("e", "s1")
+	tr.Remember("e", "s2")
+	if s, holder, ok := tr.Known("e"); !ok || s != "s2" || holder != "" {
+		t.Fatalf("Known() = %q, %q, %v", s, holder, ok)
 	}
-	tr.Written("e", "s1")
-	if _, ok := tr.Pending("e"); ok {
-		t.Fatal("still pending after it was written")
+	tr.Delivered("e", "s1", "ns/old")
+	tr.Delivered("e", "s2", "ns/a")
+	tr.Delivered("e", "s2", "ns/b")
+	if s, holder, _ := tr.Known("e"); s != "s2" || holder != "ns/a" {
+		t.Fatalf("Known() = %q, %q", s, holder)
+	}
+	tr.Remember("e", "s3")
+	if _, holder, _ := tr.Known("e"); holder != "" {
+		t.Fatalf("a new credential kept the holder %q", holder)
+	}
+}
+
+func TestRotationUnknownIsLimited(t *testing.T) {
+	tr, c := newTracker()
+	tr.Remember("e", "old")
+	tr.RotationUnknown("e")
+	if _, _, ok := tr.Known("e"); ok {
+		t.Fatal("still knows the credential from before")
+	}
+	if tr.RotationLimited("e") == nil {
+		t.Fatal("not limited after a rotation with an unknown outcome")
+	}
+	rejectUntilWrong(tr, c, "e", "")
+	if tr.RotationStopped("e") != nil {
+		t.Fatal("stopped by a rotation whose secret was never returned")
+	}
+	c.advance(RotationInterval)
+	if tr.RotationLimited("e") != nil {
+		t.Fatal("still limited an interval later")
 	}
 }

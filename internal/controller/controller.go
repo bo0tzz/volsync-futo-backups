@@ -47,6 +47,7 @@ const (
 
 // Leader election:
 // +kubebuilder:rbac:groups=coordination.k8s.io,namespace=volsync-futo-backups,resources=leases,verbs=get;create;update
+// +kubebuilder:rbac:groups="",namespace=volsync-futo-backups,resources=events,verbs=create;patch
 // The standalone's Service:
 // +kubebuilder:rbac:groups="",namespace=volsync-futo-backups,resources=services,verbs=get;list;watch
 // +kubebuilder:rbac:groups=volsync.backube,resources=replicationsources;replicationdestinations,verbs=get;list;watch

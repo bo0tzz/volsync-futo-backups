@@ -1,5 +1,6 @@
 // Package track remembers, in memory, what the operator has observed and done to endpoints: probe results,
-// rotations, creates with unknown outcomes, and credentials not yet written to a Secret. Losing it on restart
+// rotations, creates with unknown outcomes, and the latest credential the standalone returned for each
+// endpoint. Losing it on restart
 // only makes the operator less cautious about rotating, never about creating: no new repository is created
 // until the create hold-off has passed after start, in case a create from before is still running.
 package track
@@ -44,7 +45,11 @@ type Tracker struct {
 	rotations map[string]rotation
 	stopped   map[string]bool
 	creates   map[string]time.Time
-	pending   map[string]string
+	known     map[string]knownCredential
+}
+
+type knownCredential struct {
+	secret, holder string
 }
 
 // New returns a Tracker that takes the time from now, or time.Now if nil, and holds off creates for
@@ -64,7 +69,7 @@ func New(now func() time.Time, createHoldOff time.Duration) *Tracker {
 		rotations: map[string]rotation{},
 		stopped:   map[string]bool{},
 		creates:   map[string]time.Time{},
-		pending:   map[string]string{},
+		known:     map[string]knownCredential{},
 	}
 }
 
@@ -137,6 +142,15 @@ func (t *Tracker) Rotated(endpointID, secret string) {
 	t.rotations[endpointID] = rotation{at: t.now(), secret: key(endpointID, secret)}
 }
 
+// RotationUnknown records that the endpoint may have been rotated, to a secret that was never returned. It
+// counts towards RotationInterval, and forgets the credential known before it.
+func (t *Tracker) RotationUnknown(endpointID string) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	t.rotations[endpointID] = rotation{at: t.now()}
+	delete(t.known, endpointID)
+}
+
 // RotationStopped returns why the endpoint mustn't be rotated at all, or nil. It stays stopped until the
 // operator restarts.
 func (t *Tracker) RotationStopped(endpointID string) *decide.Refusal {
@@ -189,26 +203,29 @@ func (t *Tracker) NewRepositoriesHeldOff() bool {
 	return t.now().Sub(t.started) < t.holdOff
 }
 
-// Hold keeps a credential the standalone returned until a Secret holding it is written.
-func (t *Tracker) Hold(endpointID, secret string) {
+// Remember keeps the latest credential the standalone returned for the endpoint. It's kept after a Secret
+// holding it is written, as the cache may not show that Secret yet.
+func (t *Tracker) Remember(endpointID, secret string) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	t.pending[endpointID] = secret
+	t.known[endpointID] = knownCredential{secret: secret}
 }
 
-// Pending returns the held credential for the endpoint, if any.
-func (t *Tracker) Pending(endpointID string) (string, bool) {
+// Delivered records that the Secret holder was written with the endpoint's known credential, if no Secret
+// was before.
+func (t *Tracker) Delivered(endpointID, secret, holder string) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	secret, ok := t.pending[endpointID]
-	return secret, ok
-}
-
-// Written forgets the held credential once a Secret holds it.
-func (t *Tracker) Written(endpointID, secret string) {
-	t.mu.Lock()
-	defer t.mu.Unlock()
-	if t.pending[endpointID] == secret {
-		delete(t.pending, endpointID)
+	if k, ok := t.known[endpointID]; ok && k.secret == secret && k.holder == "" {
+		t.known[endpointID] = knownCredential{secret: secret, holder: holder}
 	}
+}
+
+// Known returns the latest credential the standalone returned for the endpoint, if any, and the Secret it was
+// first written to, if it was.
+func (t *Tracker) Known(endpointID string) (secret, holder string, ok bool) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	k, ok := t.known[endpointID]
+	return k.secret, k.holder, ok
 }

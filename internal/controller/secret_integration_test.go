@@ -322,3 +322,94 @@ func TestStandaloneWithoutAuthenticationIsRefused(t *testing.T) {
 		return nil
 	})
 }
+
+func TestLostCreateIsFoundAgain(t *testing.T) {
+	ns := newNamespace(t)
+	name := endpointName(ns, "app-restic")
+	standalone.Set(func(s *futotest.Server) { s.LoseResponses = 1 })
+	t.Cleanup(func() { standalone.Set(func(s *futotest.Server) { s.LoseResponses = 0 }) })
+	create(t, source(ns, "app", "app-restic", optIn(nil)))
+
+	secret := ready(t, ns, "app-restic")
+	var named []string
+	for _, r := range standalone.Repositories() {
+		if r.Name == name {
+			named = append(named, r.ID)
+		}
+	}
+	if len(named) != 1 || secret.Annotations[controller.AnnotationRepositoryID] != named[0] {
+		t.Errorf("repositories named %q: %v, secret has %s", name, named, secret.Annotations[controller.AnnotationRepositoryID])
+	}
+	if err := hasEvent(ns, "app", "CreatingRepository"); err != nil {
+		t.Error(err)
+	}
+}
+
+func TestLostRotationIsLimited(t *testing.T) {
+	ns := newNamespace(t)
+	src := source(ns, "app", "app-restic", optIn(nil))
+	create(t, src)
+	first := ready(t, ns, "app-restic")
+
+	standalone.Set(func(s *futotest.Server) { s.LoseResponses = 1 })
+	t.Cleanup(func() { standalone.Set(func(s *futotest.Server) { s.LoseResponses = 0 }) })
+	if err := k8s.Delete(context.Background(), first); err != nil {
+		t.Fatal(err)
+	}
+	eventually(t, func() error { return hasEvent(ns, "app", "RotationLimited") })
+	rotations := standalone.Calls("rotate")
+	consistently(t, func() error {
+		if _, err := getSecret(ns, "app-restic"); !apierrors.IsNotFound(err) {
+			return fmt.Errorf("secret: %v", err)
+		}
+		if standalone.Calls("rotate") != rotations {
+			return errors.New("rotated again within the hour")
+		}
+		return nil
+	})
+
+	clock.advance(track.RotationInterval)
+	touch(t, src)
+	ready(t, ns, "app-restic")
+}
+
+func TestOptedOutSourceStillWrites(t *testing.T) {
+	first, second := newNamespace(t), newNamespace(t)
+	shared := map[string]string{controller.AnnotationEndpointName: "solo-" + first}
+	a := source(first, "app", "app-restic", optIn(shared))
+	create(t, a)
+	ready(t, first, "app-restic")
+
+	if err := k8s.Get(context.Background(), client.ObjectKeyFromObject(a), a); err != nil {
+		t.Fatal(err)
+	}
+	patch := client.MergeFrom(a.DeepCopy())
+	delete(a.Annotations, controller.AnnotationEnabled)
+	if err := k8s.Patch(context.Background(), a, patch); err != nil {
+		t.Fatal(err)
+	}
+	create(t, source(second, "app", "app-restic", optIn(shared)))
+
+	eventually(t, func() error { return hasEvent(second, "app", "MultipleSources") })
+	consistently(t, func() error {
+		if _, err := getSecret(second, "app-restic"); !apierrors.IsNotFound(err) {
+			return fmt.Errorf("secret: %v", err)
+		}
+		return nil
+	})
+}
+
+func TestAppendOnlyRepositoryIsRefusedForSources(t *testing.T) {
+	ns := newNamespace(t)
+	name := endpointName(ns, "app-restic")
+	standalone.AddRepository(futotest.Repository{Name: name, AppendOnly: true, Initialized: true})
+	create(t, source(ns, "app", "app-restic", optIn(nil)))
+
+	eventually(t, func() error { return hasEvent(ns, "app", "AppendOnly") })
+	consistently(t, func() error {
+		if e := endpoint(name); e != nil {
+			return fmt.Errorf("created endpoint %+v", e)
+		}
+		return nil
+	})
+}

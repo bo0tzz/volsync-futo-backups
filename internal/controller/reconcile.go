@@ -166,6 +166,9 @@ func (r *Reconciler) reconcile(ctx context.Context, key types.NamespacedName, g 
 	case decide.Rotate:
 		c, err := e.client.RotateSecret(ctx, endpoint.ID)
 		if err != nil {
+			if futo.OutcomeUnknown(err) {
+				r.Tracker.RotationUnknown(endpoint.ID)
+			}
 			if futo.HasStatus(err, http.StatusServiceUnavailable) {
 				log.Info("the standalone saved the rotation but couldn't update its listener, so the new secret is lost", "endpoint", name)
 			}
@@ -175,7 +178,7 @@ func (r *Reconciler) reconcile(ctx context.Context, key types.NamespacedName, g 
 			return ctrl.Result{}, err
 		}
 		r.Tracker.Rotated(c.Endpoint.ID, c.Secret)
-		r.Tracker.Hold(c.Endpoint.ID, c.Secret)
+		r.Tracker.Remember(c.Endpoint.ID, c.Secret)
 		rotations.Inc()
 		log.Info("rotated endpoint", "endpoint", name)
 		r.event(g, corev1.EventTypeNormal, reasonEndpointRotated, fmt.Sprintf("rotated the secret of endpoint %q", name))
@@ -190,12 +193,15 @@ func (r *Reconciler) reconcile(ctx context.Context, key types.NamespacedName, g 
 		r.event(g, corev1.EventTypeNormal, reasonRepositoryAttached, fmt.Sprintf("created endpoint %q for existing repository %s", name, action.RepositoryID))
 		endpoint, credential = c.Endpoint, c.Secret
 	case decide.Create:
-		r.event(g, corev1.EventTypeWarning, reasonCreatingRepository, fmt.Sprintf("creating endpoint %q with a new, empty repository, as none is named %q", name, name))
+		note := fmt.Sprintf("creating endpoint %q with a new, empty repository, as none is named %q", name, name)
+		if err := r.warnNow(ctx, g, "Create", reasonCreatingRepository, note); err != nil {
+			return ctrl.Result{}, err
+		}
+		repositoriesCreated.Inc()
 		c, err := r.create(ctx, e, name, "")
 		if err != nil {
 			return ctrl.Result{}, err
 		}
-		repositoriesCreated.Inc()
 		log.Info("created repository", "endpoint", name, "repository", c.Endpoint.RepositoryID)
 		r.event(g, corev1.EventTypeNormal, reasonRepositoryCreated, fmt.Sprintf("created endpoint %q with new repository %s", name, c.Endpoint.RepositoryID))
 		endpoint, credential = c.Endpoint, c.Secret
@@ -218,7 +224,7 @@ func (r *Reconciler) reconcile(ctx context.Context, key types.NamespacedName, g 
 	if err := r.writeSecret(ctx, key, secret, g, e, endpoint, credential, status); err != nil {
 		return ctrl.Result{}, err
 	}
-	r.Tracker.Written(endpoint.ID, credential)
+	r.Tracker.Delivered(endpoint.ID, credential, key.String())
 	r.setStatus(key, status)
 
 	if probe == futo.ProbeRejected || probe == futo.ProbeUnknown {
@@ -265,7 +271,7 @@ func (r *Reconciler) create(ctx context.Context, e *env, name, repositoryID stri
 	if err := check(c, name, repositoryID); err != nil {
 		return nil, err
 	}
-	r.Tracker.Hold(c.Endpoint.ID, c.Secret)
+	r.Tracker.Remember(c.Endpoint.ID, c.Secret)
 	return c, nil
 }
 
@@ -308,7 +314,9 @@ func (r *Reconciler) secret(ctx context.Context, key types.NamespacedName) (*cor
 // shared returns a credential for the endpoint that isn't known to be wrong, held in memory or by another
 // managed Secret, if any.
 func (r *Reconciler) shared(ctx context.Context, key types.NamespacedName, endpointID string) (*decide.Credential, error) {
-	if s, ok := r.Tracker.Pending(endpointID); ok && !r.Tracker.Wrong(endpointID, s) {
+	// The Secret the known credential was written to doesn't get it back: if it no longer holds it, it was
+	// deleted or edited, and deleting a Secret is how its credential is replaced.
+	if s, holder, ok := r.Tracker.Known(endpointID); ok && holder != key.String() && !r.Tracker.Wrong(endpointID, s) {
 		return &decide.Credential{EndpointID: endpointID, Secret: s}, nil
 	}
 	var list corev1.SecretList
@@ -325,11 +333,4 @@ func (r *Reconciler) shared(ctx context.Context, key types.NamespacedName, endpo
 		}
 	}
 	return nil, nil
-}
-
-// event records an event on every object naming the Secret.
-func (r *Reconciler) event(g *group, eventType, reason, note string) {
-	for _, o := range g.objects() {
-		r.Recorder.Eventf(o, nil, eventType, reason, "Reconcile", "%s", note)
-	}
 }
