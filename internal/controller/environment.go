@@ -136,8 +136,12 @@ func (e *Environment) Ready(req *http.Request) error {
 	ctx, cancel := context.WithTimeout(req.Context(), readyTimeout)
 	defer cancel()
 	_, err := e.Check(ctx)
-	if err != nil && (e.lastErr == nil || err.Error() != e.lastErr.Error()) {
-		ctrl.Log.WithName("readiness").Info("not ready", "reason", err.Error())
+	log := ctrl.Log.WithName("readiness")
+	switch {
+	case err != nil && (e.lastErr == nil || err.Error() != e.lastErr.Error()):
+		log.Info("not ready", "reason", err.Error())
+	case err == nil && e.lastErr != nil:
+		log.Info("ready")
 	}
 	e.lastErr, e.checkedAt = err, time.Now()
 	return err
