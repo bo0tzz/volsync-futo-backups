@@ -297,9 +297,10 @@ isn't usable, with the reason in the log.
   mover that dies between those steps leaves a repository no later mover can initialise. This needs a fix
   in michael, or the empty bucket removed by hand. The operator emits a Warning event when it can tell.
 - **Some changes during one lookup aren't seen.** The lookup can miss a repository with our name if,
-  during it, the repository is renamed and renamed back, or FUTO Backups fails to answer the full listing
+  during it, a repository is renamed to or from our name, or FUTO Backups fails to answer the full listing
   while someone deletes an endpoint or adds a backup registration of the instance for it. A lookup takes a
-  fraction of a second.
+  fraction of a second, and a rename to our name just after it would leave two repositories with our name
+  all the same; later lookups then find our endpoint by name.
 - **An existing repository without snapshots restores nothing.** The operator doesn't look at snapshots. A
   restore-only Secret that finds an existing repository uses it, as VolSync would.
 - **A genuinely new repository restores nothing.** When the lookup finds nothing and a ReplicationSource

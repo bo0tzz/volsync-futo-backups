@@ -211,8 +211,8 @@ func sameElements[T comparable](a, b []T) bool {
 // nothing in it but the instance's own backups: no endpoints, and nothing attachable.
 //
 // The lookup isn't atomic. A repository with the name that isn't attachable is served by an endpoint or is
-// one of the instance's own backups. If FUTO Backups answers All, All has it, unless it's renamed and renamed
-// back during the lookup. If FUTO Backups fails to answer, it can't be one of the instance's own backups while
+// one of the instance's own backups. If FUTO Backups answers All, All has it, unless it's renamed during the
+// lookup, which is no different from a rename just after it. If FUTO Backups fails to answer, it can't be one of the instance's own backups while
 // All is listed, as those are always listed, and the endpoints are the same before Attachable and after
 // AttachableAfter. So it's left out of both attachable lists only if someone adds a backup registration for
 // it or deletes an endpoint during the lookup.
