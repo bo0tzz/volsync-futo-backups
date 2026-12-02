@@ -29,6 +29,8 @@ type Facts struct {
 	Attachable []futo.Repository
 	// All is every repository in the account as the standalone lists it, or nil if not fetched.
 	All []futo.Repository
+	// EndpointsAfter is the instance's endpoints listed again after All, or nil if not fetched.
+	EndpointsAfter []futo.Endpoint
 	// CreateHeldOff is set while a create for Name with an unknown outcome may still be running.
 	CreateHeldOff bool
 	// NewRepositoriesHeldOff is set while a create from before the operator started may still be running.
@@ -65,12 +67,14 @@ const (
 	NeedAttachable
 	// NeedAll means Facts.All must be fetched first.
 	NeedAll
+	// NeedEndpointsAfter means Facts.EndpointsAfter must be fetched, after Facts.All.
+	NeedEndpointsAfter
 	// Refuse means doing nothing; the Refusal says why.
 	Refuse
 )
 
 func (k Kind) String() string {
-	return [...]string{"Keep", "Copy", "Rotate", "Attach", "Create", "NeedAttachable", "NeedAll", "Refuse"}[k]
+	return [...]string{"Keep", "Copy", "Rotate", "Attach", "Create", "NeedAttachable", "NeedAll", "NeedEndpointsAfter", "Refuse"}[k]
 }
 
 // Reasons for refusing.
@@ -157,23 +161,29 @@ func Decide(f Facts) Action {
 	if f.All == nil {
 		return Action{Kind: NeedAll}
 	}
+	if f.EndpointsAfter == nil {
+		return Action{Kind: NeedEndpointsAfter}
+	}
+	if !sameEndpoints(f.Endpoints, f.EndpointsAfter) {
+		return refuse(ReasonIncompleteListing, "the instance's endpoints changed while looking for repositories named %q", f.Name)
+	}
 	if gap := incomplete(f); gap != "" {
 		return refuse(ReasonIncompleteListing, "the repository list %s, so it can't show which repositories are named %q", gap, f.Name)
 	}
-	named := 0
+	var named []string
 	for _, repo := range f.All {
 		if repo.Name == f.Name {
-			named++
+			named = append(named, repo.ID)
 		}
 	}
 
 	if len(candidates) == 1 {
-		if named != 1 {
-			return refuse(ReasonAmbiguousRepository, "%d repositories are named %q, and only one of them can be attached", named, f.Name)
+		if len(named) != 1 || named[0] != candidates[0].ID {
+			return refuse(ReasonAmbiguousRepository, "the repositories named %q are %v, and only %s can be attached", f.Name, named, candidates[0].ID)
 		}
 		return attach(f, candidates[0])
 	}
-	if named > 0 {
+	if len(named) > 0 {
 		return refuse(ReasonNameTaken, "a repository named %q exists but can't be attached; another endpoint or this instance's own backups use it", f.Name)
 	}
 	if f.CreateHeldOff || f.NewRepositoriesHeldOff {
@@ -182,9 +192,14 @@ func Decide(f Facts) Action {
 	return Action{Kind: Create}
 }
 
+func sameEndpoints(a, b []futo.Endpoint) bool {
+	return len(a) == len(b) && !slices.ContainsFunc(a, func(e futo.Endpoint) bool { return !slices.Contains(b, e) })
+}
+
 // incomplete says how f.All may be missing what FUTO Backups failed to return, or "". The standalone lists
 // everything it got from FUTO Backups, or nothing from it and its own backups from its database as offline.
-// Every attachable repository and every endpoint's repository is in FUTO Backups.
+// Every attachable repository and every endpoint's repository is in FUTO Backups. The endpoints were the same
+// before Attachable and after All, so any repository Attachable left out for being served is one of theirs.
 func incomplete(f Facts) string {
 	listed := func(id string) bool {
 		return slices.ContainsFunc(f.All, func(r futo.Repository) bool { return r.ID == id })

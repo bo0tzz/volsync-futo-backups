@@ -24,11 +24,13 @@ var (
 
 func TestDecide(t *testing.T) {
 	tests := []struct {
-		name   string
-		facts  Facts
-		kind   Kind
-		reason string
-		repo   string
+		name  string
+		facts Facts
+		// unlisted leaves EndpointsAfter unfetched; otherwise a fetched All comes with the same endpoints again.
+		unlisted bool
+		kind     Kind
+		reason   string
+		repo     string
 	}{
 		{name: "keep the held credential", facts: Facts{Endpoints: []futo.Endpoint{ours}, Held: &Credential{EndpointID: "e1"}}, kind: Keep},
 		{name: "keep a credential with the right pin", facts: Facts{Endpoints: []futo.Endpoint{ours}, Held: &Credential{EndpointID: "e1"}, RecordedRepository: "r1", AnnotatedRepository: "r1"}, kind: Keep},
@@ -110,6 +112,25 @@ func TestDecide(t *testing.T) {
 			kind:  Refuse, reason: ReasonIncompleteListing,
 		},
 		{name: "an empty listing is complete when nothing is attachable or served", facts: Facts{HasSource: true, Attachable: empty, All: empty}, kind: Create},
+		{name: "the endpoints are listed again after the full list", facts: Facts{HasSource: true, Attachable: unrelated, All: unrelated}, unlisted: true, kind: NeedEndpointsAfter},
+		{
+			name:  "an endpoint attached during the lookup hides its repository from the attachable list",
+			facts: Facts{HasSource: true, Attachable: empty, All: empty, EndpointsAfter: []futo.Endpoint{{ID: "e4", Name: "restore-x", RepositoryID: "r4"}}},
+			kind:  Refuse, reason: ReasonIncompleteListing,
+		},
+		{
+			name:  "an endpoint deleted during the lookup",
+			facts: Facts{HasSource: true, Endpoints: []futo.Endpoint{other}, Attachable: empty, All: []futo.Repository{{ID: "r2", Name: "laptop"}}, EndpointsAfter: []futo.Endpoint{}},
+			kind:  Refuse, reason: ReasonIncompleteListing,
+		},
+		{
+			name: "a candidate renamed between the listings leaves a served repository as the only match",
+			facts: Facts{
+				HasSource: true, Endpoints: []futo.Endpoint{{ID: "e4", Name: "restore-x", RepositoryID: "r4"}},
+				Attachable: []futo.Repository{{ID: "r7", Name: name}}, All: []futo.Repository{{ID: "r7", Name: "renamed"}, {ID: "r4", Name: name}},
+			},
+			kind: Refuse, reason: ReasonAmbiguousRepository,
+		},
 		{name: "create held off", facts: Facts{HasSource: true, CreateHeldOff: true, Attachable: empty, All: empty}, kind: Refuse, reason: ReasonCreatePending},
 		{name: "create held off at startup", facts: Facts{HasSource: true, NewRepositoriesHeldOff: true, Attachable: empty, All: empty}, kind: Refuse, reason: ReasonCreatePending},
 		{name: "create", facts: Facts{HasSource: true, Attachable: unrelated, All: unrelated}, kind: Create},
@@ -118,6 +139,9 @@ func TestDecide(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			tt.facts.Name = name
+			if tt.facts.All != nil && tt.facts.EndpointsAfter == nil && !tt.unlisted {
+				tt.facts.EndpointsAfter = append([]futo.Endpoint{}, tt.facts.Endpoints...)
+			}
 			got := Decide(tt.facts)
 			if got.Kind != tt.kind {
 				t.Fatalf("Decide() = %v %+v, want %v", got.Kind, got.Refusal, tt.kind)
@@ -136,7 +160,7 @@ func TestDecide(t *testing.T) {
 // only follows a complete look at the account.
 func TestNeverCreatesWithoutACompleteLook(t *testing.T) {
 	creates := 0
-	for mask := range 1 << 10 {
+	for mask := range 1 << 12 {
 		f := Facts{Name: name, HasSource: mask&1 != 0, CreateHeldOff: mask&2 != 0, NewRepositoriesHeldOff: mask&128 != 0}
 		if mask&4 != 0 {
 			f.Attachable = empty
@@ -159,6 +183,12 @@ func TestNeverCreatesWithoutACompleteLook(t *testing.T) {
 		if mask&256 != 0 && f.All != nil {
 			f.All = append(f.All, futo.Repository{ID: "l1", Name: "own", Offline: true})
 		}
+		if mask&1024 != 0 && f.All != nil {
+			f.EndpointsAfter = append([]futo.Endpoint{}, f.Endpoints...)
+		}
+		if mask&2048 != 0 && f.All != nil {
+			f.EndpointsAfter = []futo.Endpoint{{ID: "e4", Name: "restore-x", RepositoryID: "r4"}}
+		}
 		if got := Decide(f); got.Kind == Create {
 			creates++
 			if !completeLook(f) {
@@ -172,8 +202,16 @@ func TestNeverCreatesWithoutACompleteLook(t *testing.T) {
 }
 
 func completeLook(f Facts) bool {
-	if f.Attachable == nil || f.All == nil || !f.HasSource || f.CreateHeldOff || f.NewRepositoriesHeldOff || f.RecordedRepository != "" {
+	if f.Attachable == nil || f.All == nil || f.EndpointsAfter == nil || !f.HasSource || f.CreateHeldOff || f.NewRepositoriesHeldOff || f.RecordedRepository != "" {
 		return false
+	}
+	if len(f.Endpoints) != len(f.EndpointsAfter) {
+		return false
+	}
+	for i := range f.Endpoints {
+		if f.Endpoints[i] != f.EndpointsAfter[i] {
+			return false
+		}
 	}
 	ids := map[string]bool{}
 	for _, r := range f.All {

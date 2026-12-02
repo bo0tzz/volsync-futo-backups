@@ -146,12 +146,14 @@ standalone's Service queue every managed Secret.
       repository; if it isn't listed, refuse. A pinned repository is never replaced. Unpinned, two or more
       with the endpoint's name: refuse. None, and only ReplicationDestinations name the Secret: refuse, as
       a restore never starts from a blank repository.
-   4. **List every repository** (`GET /repository`). A repository already served by an endpoint is only in
-      this list. The standalone answers without what it fails to fetch from FUTO Backups, so the list only
-      counts if no repository in it is offline and it includes every attachable repository and the
-      repository of every endpoint; otherwise refuse.
-   5. **One attachable repository has the name**: create the endpoint for it, if it's the only repository
-      with that name in the full list. Otherwise refuse.
+   4. **List every repository** (`GET /repository`), **then the endpoints again.** A repository already
+      served by an endpoint is only in this list. The standalone answers without what it fails to fetch
+      from FUTO Backups, so the list only counts if no repository in it is offline and it includes every
+      attachable repository and the repository of every endpoint. The endpoints must be the same as in step
+      4 of the reconcile, so none was created between the listings to hide a repository from the
+      attachable list. Otherwise refuse.
+   5. **One attachable repository has the name**: create the endpoint for it, if it's also the only
+      repository with that name in the full list. Otherwise refuse.
    6. **None has the name**: if any repository in the full list has it, refuse, because it exists but
       another endpoint or the instance's own backups hold it. Only then create the endpoint with a new
       repository.
@@ -292,6 +294,10 @@ isn't usable, with the reason in the log.
   key and the config. michael answers 409 to the create when the bucket exists, and restic gives up, so a
   mover that dies between those steps leaves a repository no later mover can initialise. This needs a fix
   in michael, or the empty bucket removed by hand. The operator emits a Warning event when it can tell.
+- **An endpoint created and deleted during one lookup isn't seen.** If someone attaches a repository with
+  our name under another endpoint name after the first endpoint listing, deletes that endpoint again
+  before the second, and FUTO Backups fails to answer the full listing in between, the lookup can't tell
+  the repository exists. That takes three things within a fraction of a second.
 - **An existing repository without snapshots restores nothing.** The operator doesn't look at snapshots. A
   restore-only Secret that finds an existing repository uses it, as VolSync would.
 - **A genuinely new repository restores nothing.** When the lookup finds nothing and a ReplicationSource
