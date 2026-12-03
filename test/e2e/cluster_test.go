@@ -4,6 +4,7 @@ package e2e
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/url"
@@ -88,8 +89,7 @@ func readFile(t *testing.T, namespace, claim string) string {
 // shell runs script in a pod with the claim mounted at /data, and returns its output.
 func shell(t *testing.T, namespace, claim, script string) string {
 	t.Helper()
-	ctx := context.Background()
-	pod := &corev1.Pod{
+	return runPod(t, &corev1.Pod{
 		ObjectMeta: metav1.ObjectMeta{Namespace: namespace, Name: "shell-" + rand.String(6)},
 		Spec: corev1.PodSpec{
 			RestartPolicy: corev1.RestartPolicyNever,
@@ -104,7 +104,38 @@ func shell(t *testing.T, namespace, claim, script string) string {
 				VolumeSource: corev1.VolumeSource{PersistentVolumeClaim: &corev1.PersistentVolumeClaimVolumeSource{ClaimName: claim}},
 			}},
 		},
+	})
+}
+
+// snapshots returns how many snapshots the repository behind the Secret has, as restic lists them with the
+// Secret's credential.
+func snapshots(t *testing.T, namespace, secret string) int {
+	t.Helper()
+	out := runPod(t, &corev1.Pod{
+		ObjectMeta: metav1.ObjectMeta{Namespace: namespace, Name: "restic-" + rand.String(6)},
+		Spec: corev1.PodSpec{
+			RestartPolicy: corev1.RestartPolicyNever,
+			Containers: []corev1.Container{{
+				Name:    "restic",
+				Image:   "quay.io/backube/volsync:0.17.0",
+				Command: []string{"restic", "snapshots", "--json", "--no-cache", "--no-lock"},
+				EnvFrom: []corev1.EnvFromSource{{SecretRef: &corev1.SecretEnvSource{LocalObjectReference: corev1.LocalObjectReference{Name: secret}}}},
+			}},
+		},
+	})
+	// The logs have restic's stderr too; the list is its last line.
+	lines := strings.Split(strings.TrimSpace(out), "\n")
+	var list []json.RawMessage
+	if err := json.Unmarshal([]byte(lines[len(lines)-1]), &list); err != nil {
+		t.Fatalf("restic snapshots: %v: %s", err, out)
 	}
+	return len(list)
+}
+
+// runPod runs the pod to completion, deletes it, and returns its output.
+func runPod(t *testing.T, pod *corev1.Pod) string {
+	t.Helper()
+	ctx := context.Background()
 	create(t, pod)
 	defer func() {
 		if err := k8s.Delete(ctx, pod); err != nil {
@@ -121,12 +152,12 @@ func shell(t *testing.T, namespace, claim, script string) string {
 		}
 		return fmt.Errorf("pod %s is %s", pod.Name, pod.Status.Phase)
 	})
-	logs, err := clientset.CoreV1().Pods(namespace).GetLogs(pod.Name, &corev1.PodLogOptions{}).DoRaw(ctx)
+	logs, err := clientset.CoreV1().Pods(pod.Namespace).GetLogs(pod.Name, &corev1.PodLogOptions{}).DoRaw(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if pod.Status.Phase != corev1.PodSucceeded {
-		t.Fatalf("%q failed: %s", script, logs)
+		t.Fatalf("pod %s failed: %s", pod.Name, logs)
 	}
 	return string(logs)
 }

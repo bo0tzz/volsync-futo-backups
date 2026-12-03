@@ -172,8 +172,8 @@ standalone's Service queue every managed Secret.
 Refusing means emitting a Warning event on the objects that name the Secret, recording the reason in the
 Secret's status annotation if the Secret exists, and requeueing with backoff. Nothing is created, rotated
 or overwritten, and an existing Secret keeps its credential. The backoff, for refusals and errors alike,
-grows to the resync period and no further, so Secrets recover within one resync period of the standalone
-or FUTO Backups recovering.
+grows to the resync period and no further, so a Secret is retried soon after the standalone or FUTO Backups
+recovers rather than up to 16 minutes later.
 
 Creating a new repository (6.6) writes a Warning `CreatingRepository` event on every object naming the
 Secret *before* the call, so a create whose answer is lost is still on record. If the events can't be

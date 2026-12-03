@@ -125,8 +125,8 @@ func Setup(ctx context.Context, mgr ctrl.Manager, opts Options) (*Environment, e
 		Complete(r)
 }
 
-// rateLimiter is controller-runtime's default, but retries a failing Secret at least once a resync period
-// rather than backing off to 16 minutes, so Secrets recover soon after the standalone or FUTO Backups does.
+// rateLimiter is controller-runtime's default, but backs a failing Secret off to the resync period rather
+// than to 16 minutes, so Secrets recover soon after the standalone or FUTO Backups does.
 func rateLimiter(resync time.Duration) workqueue.TypedRateLimiter[reconcile.Request] {
 	return workqueue.NewTypedMaxOfRateLimiter(
 		workqueue.NewTypedItemExponentialFailureRateLimiter[reconcile.Request](5*time.Millisecond, resync),

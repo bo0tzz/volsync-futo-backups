@@ -16,6 +16,8 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	"github.com/bo0tzz/volsync-futo-backups/internal/controller"
+	"github.com/bo0tzz/volsync-futo-backups/internal/decide"
+	"github.com/bo0tzz/volsync-futo-backups/internal/futo"
 )
 
 // TestOperatorRestart restarts the operator: it neither rotates working credentials nor creates endpoints.
@@ -84,7 +86,9 @@ func TestListingFailureNeverCreates(t *testing.T) {
 	backup(t, rs, "1")
 	name := endpointName(ns, "data-restic")
 
+	attachable := lookupNewRepository(t, nil)
 	restore := failRepositoryListings(t)
+	lookupNewRepository(t, attachable)
 	deleteEndpoint(t, old.Annotations[controller.AnnotationEndpointID])
 	if err := k8s.Delete(context.Background(), old); err != nil {
 		t.Fatal(err)
@@ -135,6 +139,7 @@ func TestCredentialRotatedElsewhere(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	rotatedAt := time.Now()
 
 	// The operator only counts a credential as wrong after rejections over at least a minute.
 	eventually(t, 4*time.Minute, func() error {
@@ -148,6 +153,9 @@ func TestCredentialRotatedElsewhere(t *testing.T) {
 		}
 		return nil
 	})
+	if waited := time.Since(rotatedAt); waited < time.Minute {
+		t.Errorf("rotated %s after the credential stopped working, before it could have been rejected for a minute", waited)
+	}
 	secret := ready(t, ns, "data-restic")
 	for _, key := range []string{controller.AnnotationEndpointID, controller.AnnotationRepositoryID} {
 		if got, want := secret.Annotations[key], old.Annotations[key]; got != want {
@@ -156,10 +164,10 @@ func TestCredentialRotatedElsewhere(t *testing.T) {
 	}
 	eventually(t, 30*time.Second, func() error { return hasEvent(ns, "data", "EndpointRotated") })
 
+	claim(t, ns, "restored")
+	restoreInto(t, ns, "restored", "before")
 	writeFile(t, ns, "data", "after")
 	backup(t, rs, "2")
-	claim(t, ns, "restored")
-	restoreInto(t, ns, "restored", "after")
 }
 
 // TestStandaloneReinstalled loses the standalone's database and volume, and connects a new one to the same
@@ -286,4 +294,53 @@ func createStandaloneVolume(t *testing.T) {
 			Resources:   corev1.VolumeResourceRequirements{Requests: corev1.ResourceList{corev1.ResourceStorage: resource.MustParse("1Gi")}},
 		},
 	})
+}
+
+// lookupNewRepository runs the operator's decision for a name no repository has, on the standalone's real
+// answers. Without attachable, it lists everything now, and checks the operator would create the repository,
+// and returns the attachable repositories. With attachable from before FUTO Backups began failing to list
+// repositories, it checks that the full listing the standalone gives now stops the operator from creating
+// one, even though the attachable listing came through.
+func lookupNewRepository(t *testing.T, attachable []futo.Repository) []futo.Repository {
+	t.Helper()
+	ctx := context.Background()
+	api, err := openStandalone(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer api.close()
+	endpoints, err := api.ListEndpoints(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	healthy := attachable == nil
+	if healthy {
+		if attachable, err = api.ListAttachableRepositories(ctx); err != nil {
+			t.Fatal(err)
+		}
+	}
+	all, err := api.ListRepositories(ctx)
+	if err != nil {
+		if healthy {
+			t.Fatal(err)
+		}
+		t.Logf("listing all repositories failed outright: %v", err)
+		return attachable
+	}
+	action := decide.Decide(decide.Facts{
+		Name:            "e2e_nobody_nothing",
+		HasSource:       true,
+		Endpoints:       endpoints.Endpoints,
+		Attachable:      attachable,
+		All:             all,
+		AttachableAfter: attachable,
+		EndpointsAfter:  endpoints.Endpoints,
+	})
+	switch {
+	case healthy && action.Kind != decide.Create:
+		t.Fatalf("with every listing healthy the operator would %+v, not create", action)
+	case !healthy && (action.Kind != decide.Refuse || action.Refusal.Reason != decide.ReasonIncompleteListing):
+		t.Fatalf("the full listing while it fails, %+v, leads to %+v, not an incomplete listing", all, action)
+	}
+	return attachable
 }

@@ -33,12 +33,18 @@ func TestBackupAndRestore(t *testing.T) {
 	backup(t, rs, "1")
 	writeFile(t, ns, "data", "second")
 	backup(t, rs, "2")
+	writeFile(t, ns, "data", "third")
+	backup(t, rs, "3")
+	// Each backup forgets all but the last two snapshots and prunes.
+	if n := snapshots(t, ns, "data-restic"); n != 2 {
+		t.Errorf("%d snapshots, want 2", n)
+	}
 
 	claim(t, ns, "restored")
 	rd := destination(t, ns, "restore", "restored", "data-restic")
 	restore(t, rd, "1")
-	if got := readFile(t, ns, "restored"); got != "second" {
-		t.Errorf("restored %q, want %q", got, "second")
+	if got := readFile(t, ns, "restored"); got != "third" {
+		t.Errorf("restored %q, want %q", got, "third")
 	}
 	if n := len(repositories(t, endpointName(ns, "data-restic"))); n != 1 {
 		t.Errorf("%d repositories, want 1", n)
