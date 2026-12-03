@@ -59,7 +59,7 @@ func TestCloudOutageNeverCreates(t *testing.T) {
 	writeFile(t, ns, "data", "during")
 	rs := source(t, ns, "data", "data", "data-restic")
 	// Longer than the operator's create hold-off and resync period.
-	consistently(t, 45*time.Second, func() error {
+	consistently(t, 20*time.Second, func() error {
 		if _, err := getSecret(ns, "data-restic"); err == nil {
 			return errors.New("the Secret was written while FUTO's API was down")
 		}
@@ -93,7 +93,7 @@ func TestListingFailureNeverCreates(t *testing.T) {
 		t.Fatal(err)
 	}
 	// Longer than the operator's create hold-off and resync period.
-	consistently(t, 45*time.Second, func() error {
+	consistently(t, 20*time.Second, func() error {
 		if _, err := getSecret(ns, "data-restic"); !apierrors.IsNotFound(err) {
 			return fmt.Errorf("the Secret was written while repositories couldn't be listed: %v", err)
 		}

@@ -51,6 +51,15 @@ jobs:
       - name: Setup mise
         uses: jdx/mise-action@3277a0f272901982804abc53abd93520db809be4 # v5.4.0
 
+      - name: Cache Go builds
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cache/go-build
+            ~/go/pkg/mod
+          key: go-e2e-${{ hashFiles('go.sum') }}
+          restore-keys: go-e2e-
+
       - name: Create cluster
         run: mise run e2e:up
 
