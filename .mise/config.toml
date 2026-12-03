@@ -16,10 +16,10 @@ ko = "0.19.1"
 [env]
 # renovate: datasource=github-releases depName=kubernetes-csi/external-snapshotter
 E2E_SNAPSHOTTER_VERSION = "v8.7.1"
-# renovate: datasource=helm depName=volsync registryUrl=https://backube.github.io/helm-charts
-E2E_VOLSYNC_VERSION = "0.17.0"
-# renovate: datasource=helm depName=cloudnative-pg registryUrl=https://cloudnative-pg.github.io/charts
-E2E_CNPG_VERSION = "0.29.2"
+# renovate: datasource=github-releases depName=backube/volsync
+E2E_VOLSYNC_VERSION = "v0.17.0"
+# renovate: datasource=github-releases depName=cloudnative-pg/cloudnative-pg
+E2E_CNPG_VERSION = "v1.30.1"
 
 [tasks.check]
 description = "Run linters and unit tests"
