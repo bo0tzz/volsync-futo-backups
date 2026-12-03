@@ -292,8 +292,9 @@ Without overrides, both URLs come from the Service's TCP ports named `api` and `
 other namespaces. `publicUrl` is ignored: it's for clients outside the cluster.
 
 Before writing any Secret, the operator checks the restic URL with a request without credentials, which
-must get a 401 with the restic realm. The readiness probe fails while the configuration or the standalone
-isn't usable, with the reason in the log.
+must get a 401 with the restic realm. Every 10 seconds, the operator also checks its configuration and the
+standalone in the background, and gives up on a check after 30 seconds. The readiness probe reports the last
+result, so it fails while either isn't usable, with the reason in the log, and never waits on the standalone.
 
 ## Limits
 

@@ -11,8 +11,10 @@ import (
 
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/types"
+	"k8s.io/apimachinery/pkg/util/wait"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
+	"sigs.k8s.io/controller-runtime/pkg/manager"
 
 	"github.com/bo0tzz/volsync-futo-backups/internal/discover"
 	"github.com/bo0tzz/volsync-futo-backups/internal/futo"
@@ -22,9 +24,11 @@ const (
 	passwordKey = "password"
 	apiKeyKey   = "api-key"
 
-	readyCacheFor = 10 * time.Second
-	readyTimeout  = 5 * time.Second
+	checkPeriod  = 10 * time.Second
+	checkTimeout = 30 * time.Second
 )
+
+var errNotChecked = errors.New("the first check of the configuration and the standalone hasn't finished")
 
 // Environment checks the operator's configuration and the standalone.
 type Environment struct {
@@ -37,9 +41,9 @@ type Environment struct {
 	ResticURL      string
 	HTTP           *http.Client
 
-	mu        sync.Mutex
-	checkedAt time.Time
-	lastErr   error
+	mu      sync.Mutex
+	checked bool
+	lastErr error
 }
 
 // env is a usable configuration and standalone.
@@ -126,23 +130,47 @@ func (e *Environment) secretValue(ctx context.Context, name, key string) (string
 	return value, nil
 }
 
-// Ready is a readiness check: it fails while the configuration or the standalone isn't usable.
-func (e *Environment) Ready(req *http.Request) error {
-	e.mu.Lock()
-	defer e.mu.Unlock()
-	if time.Since(e.checkedAt) < readyCacheFor {
-		return e.lastErr
-	}
-	ctx, cancel := context.WithTimeout(req.Context(), readyTimeout)
+var _ manager.LeaderElectionRunnable = (*Environment)(nil)
+
+// Start checks the configuration and the standalone every checkPeriod until ctx is done, so that Ready
+// answers without waiting on the standalone.
+func (e *Environment) Start(ctx context.Context) error {
+	wait.NonSlidingUntilWithContext(ctx, e.check, checkPeriod)
+	return nil
+}
+
+// NeedLeaderElection is false so that a new replica can become ready while the old one holds the lease.
+func (e *Environment) NeedLeaderElection() bool {
+	return false
+}
+
+func (e *Environment) check(ctx context.Context) {
+	checkCtx, cancel := context.WithTimeout(ctx, checkTimeout)
 	defer cancel()
-	_, err := e.Check(ctx)
+	_, err := e.Check(checkCtx)
+	if ctx.Err() != nil {
+		return
+	}
+	e.mu.Lock()
+	last := e.lastErr
+	e.lastErr, e.checked = err, true
+	e.mu.Unlock()
 	log := ctrl.Log.WithName("readiness")
 	switch {
-	case err != nil && (e.lastErr == nil || err.Error() != e.lastErr.Error()):
+	case err != nil && (last == nil || err.Error() != last.Error()):
 		log.Info("not ready", "reason", err.Error())
-	case err == nil && e.lastErr != nil:
+	case err == nil && last != nil:
 		log.Info("ready")
 	}
-	e.lastErr, e.checkedAt = err, time.Now()
-	return err
+}
+
+// Ready is a readiness check: it fails while the last check found the configuration or the standalone
+// unusable, and until the first check finishes.
+func (e *Environment) Ready(*http.Request) error {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if !e.checked {
+		return errNotChecked
+	}
+	return e.lastErr
 }
