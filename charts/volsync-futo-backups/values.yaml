@@ -3,15 +3,18 @@
 clusterName: ""
 
 # passwordSecret names a Secret in the release namespace whose `password` key is the restic password of every
-# repository. It's permanent: see the README before changing it.
+# repository. Every repository keeps the password it was created with: see the README.
 passwordSecret: volsync-futo-backups-password
 # apiKeySecret names a Secret in the release namespace whose `api-key` key is the standalone's API key.
 apiKeySecret: volsync-futo-backups-api-key
 # service names the Service in the release namespace that the standalone is found through, by its ports named
 # `api` and `restic`.
 service: futo-backups
-# apiUrl and resticUrl override what's found through the Service.
+# apiUrl is the standalone API's base URL, such as https://futo-backups.example.com. Found through the Service
+# if empty.
 apiUrl: ""
+# resticUrl is the RESTIC_REPOSITORY that reaches the standalone's restic endpoints, such as
+# rest:https://restic.example.com/. Found through the Service if empty.
 resticUrl: ""
 resyncPeriod: 5m
 

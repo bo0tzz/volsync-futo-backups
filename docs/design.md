@@ -42,7 +42,9 @@ Properties the design depends on:
 
 The recommended deployment runs the standalone in the same cluster, on its own CloudNativePG cluster with
 its own backups. Recovery is then: CNPG restores, the standalone comes up with its endpoints, the operator
-rewrites the Secrets, and VolSync restores the PVCs.
+rewrites the Secrets, and VolSync restores the PVCs. If the standalone's database is lost anyway, a new
+standalone connected to the same account works too: the operator gives each Secret the repository of its
+endpoint name again (see [Identity](#identity)).
 
 ### VolSync
 
@@ -256,7 +258,8 @@ that. Neither limit survives a restart, so a crash-looping operator can rotate o
 
 ## Configuration
 
-The operator runs in the standalone's namespace.
+The operator's configuration Secrets, and the Service it finds the standalone through, are in the operator's
+namespace. With `--api-url` and `--restic-url` set, the standalone can run anywhere.
 
 | Flag | Default | Purpose |
 |---|---|---|
