@@ -120,6 +120,7 @@ func TestListingFailureNeverCreates(t *testing.T) {
 // standalone's database from an older backup would: once the Secret's credential has been rejected for a
 // while, the operator rotates the endpoint again, and backups go on.
 func TestCredentialRotatedElsewhere(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	ns := newNamespace(t)
 	claim(t, ns, "data")

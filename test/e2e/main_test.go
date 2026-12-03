@@ -45,6 +45,8 @@ var (
 	clientset *kubernetes.Clientset
 )
 
+// Tests that change what every test shares, such as the operator, FUTO's API or the standalone, don't call
+// t.Parallel, so they run before the parallel ones start.
 func TestMain(m *testing.M) {
 	os.Exit(run(m))
 }
