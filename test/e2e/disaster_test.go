@@ -32,6 +32,8 @@ func TestOperatorRestart(t *testing.T) {
 	if err := operatorReady(context.Background()); err != nil {
 		t.Fatal(err)
 	}
+	// Only the new operator can repair this, so the checks below see what it decided.
+	breakRepository(t, ns, "data-restic")
 
 	writeFile(t, ns, "data", "after")
 	backup(t, rs, "2")
@@ -47,8 +49,8 @@ func TestOperatorRestart(t *testing.T) {
 // TestCloudOutageNeverCreates takes FUTO's API down: a new source gets no repository until it's back, and then
 // exactly one.
 func TestCloudOutageNeverCreates(t *testing.T) {
-	scale(t, "futo", "yucca-api", 0)
 	t.Cleanup(func() { scale(t, "futo", "yucca-api", 1) })
+	scale(t, "futo", "yucca-api", 0)
 
 	ns := newNamespace(t)
 	claim(t, ns, "data")
@@ -71,6 +73,95 @@ func TestCloudOutageNeverCreates(t *testing.T) {
 	}
 }
 
+// TestListingFailureNeverCreates loses a Secret and its endpoint while FUTO Backups can create repositories but
+// not list them: the operator creates nothing, and then attaches the repository that has the name.
+func TestListingFailureNeverCreates(t *testing.T) {
+	ns := newNamespace(t)
+	claim(t, ns, "data")
+	writeFile(t, ns, "data", "listed")
+	rs := source(t, ns, "data", "data", "data-restic")
+	old := ready(t, ns, "data-restic")
+	backup(t, rs, "1")
+	name := endpointName(ns, "data-restic")
+
+	restore := failRepositoryListings(t)
+	deleteEndpoint(t, old.Annotations[controller.AnnotationEndpointID])
+	if err := k8s.Delete(context.Background(), old); err != nil {
+		t.Fatal(err)
+	}
+	// Longer than the operator's create hold-off and resync period.
+	deadline := time.Now().Add(45 * time.Second)
+	for time.Now().Before(deadline) {
+		if _, err := getSecret(ns, "data-restic"); !apierrors.IsNotFound(err) {
+			t.Fatalf("the Secret was written while repositories couldn't be listed: %v", err)
+		}
+		time.Sleep(time.Second)
+	}
+	if _, ok := endpoints(t)[name]; ok {
+		t.Fatal("an endpoint was created while repositories couldn't be listed")
+	}
+
+	restore()
+	secret := ready(t, ns, "data-restic")
+	if got, want := secret.Annotations[controller.AnnotationRepositoryID], old.Annotations[controller.AnnotationRepositoryID]; got != want {
+		t.Errorf("repository %q, want %q", got, want)
+	}
+	eventually(t, 30*time.Second, func() error { return hasEvent(ns, "data", "RepositoryAttached") })
+	if ids := repositories(t, name); len(ids) != 1 {
+		t.Errorf("repositories %v, want one", ids)
+	}
+	claim(t, ns, "restored")
+	restoreInto(t, ns, "restored", "listed")
+}
+
+// TestCredentialRotatedElsewhere changes an endpoint's secret behind the operator's back, as restoring the
+// standalone's database from an older backup would: once the Secret's credential has been rejected for a
+// while, the operator rotates the endpoint again, and backups go on.
+func TestCredentialRotatedElsewhere(t *testing.T) {
+	ctx := context.Background()
+	ns := newNamespace(t)
+	claim(t, ns, "data")
+	writeFile(t, ns, "data", "before")
+	rs := source(t, ns, "data", "data", "data-restic")
+	old := ready(t, ns, "data-restic")
+	backup(t, rs, "1")
+
+	api, err := openStandalone(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	elsewhere, err := api.RotateSecret(ctx, old.Annotations[controller.AnnotationEndpointID])
+	api.close()
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// The operator only counts a credential as wrong after rejections over at least a minute.
+	eventually(t, 4*time.Minute, func() error {
+		secret, err := getSecret(ns, "data-restic")
+		if err != nil {
+			return err
+		}
+		password := string(secret.Data["RESTIC_REST_PASSWORD"])
+		if password == string(old.Data["RESTIC_REST_PASSWORD"]) || password == elsewhere.Secret {
+			return fmt.Errorf("not rotated yet; status %q", secret.Annotations[controller.AnnotationStatus])
+		}
+		return nil
+	})
+	secret := ready(t, ns, "data-restic")
+	for _, key := range []string{controller.AnnotationEndpointID, controller.AnnotationRepositoryID} {
+		if got, want := secret.Annotations[key], old.Annotations[key]; got != want {
+			t.Errorf("%s = %q, want %q", key, got, want)
+		}
+	}
+	eventually(t, 30*time.Second, func() error { return hasEvent(ns, "data", "EndpointRotated") })
+
+	writeFile(t, ns, "data", "after")
+	backup(t, rs, "2")
+	claim(t, ns, "restored")
+	restoreInto(t, ns, "restored", "after")
+}
+
 // TestStandaloneReinstalled loses the standalone's database and volume, and connects a new one to the same
 // account. A Secret that survived gets its repository back; so does a namespace that lost everything but its
 // data in FUTO Backups, as after rebuilding the cluster.
@@ -89,6 +180,7 @@ func TestStandaloneReinstalled(t *testing.T) {
 	rebuiltSecret := ready(t, rebuilt, "data-restic")
 	backup(t, rebuiltSource, "1")
 
+	t.Cleanup(func() { recoverStandalone(t) })
 	reinstallStandalone(t)
 	ctx := context.Background()
 	for _, o := range []client.Object{rebuiltSource, rebuiltSecret} {
@@ -163,6 +255,30 @@ func reinstallStandalone(t *testing.T) {
 		}
 		return err
 	})
+	createStandaloneVolume(t)
+	scale(t, operatorNamespace, "standalone", 1)
+}
+
+// recoverStandalone brings the standalone back, with a volume and a connection, whatever state a failed test
+// left it in.
+func recoverStandalone(t *testing.T) {
+	t.Helper()
+	ctx := context.Background()
+	scale(t, operatorNamespace, "standalone-db", 1)
+	pvc := &corev1.PersistentVolumeClaim{ObjectMeta: metav1.ObjectMeta{Namespace: operatorNamespace, Name: "standalone-data"}}
+	if err := k8s.Get(ctx, client.ObjectKeyFromObject(pvc), pvc); apierrors.IsNotFound(err) {
+		createStandaloneVolume(t)
+	} else if err != nil {
+		t.Fatal(err)
+	}
+	scale(t, operatorNamespace, "standalone", 1)
+	if err := connect(ctx); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func createStandaloneVolume(t *testing.T) {
+	t.Helper()
 	create(t, &corev1.PersistentVolumeClaim{
 		ObjectMeta: metav1.ObjectMeta{Namespace: operatorNamespace, Name: "standalone-data"},
 		Spec: corev1.PersistentVolumeClaimSpec{
@@ -170,5 +286,4 @@ func reinstallStandalone(t *testing.T) {
 			Resources:   corev1.VolumeResourceRequirements{Requests: corev1.ResourceList{corev1.ResourceStorage: resource.MustParse("1Gi")}},
 		},
 	})
-	scale(t, operatorNamespace, "standalone", 1)
 }

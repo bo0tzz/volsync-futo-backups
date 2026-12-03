@@ -5,10 +5,12 @@ package e2e
 import (
 	"context"
 	"errors"
+	"fmt"
 	"testing"
 	"time"
 
 	"github.com/bo0tzz/volsync-futo-backups/internal/controller"
+	"github.com/bo0tzz/volsync-futo-backups/internal/futo"
 )
 
 // TestBackupAndRestore backs up a volume through a new repository and restores it into another.
@@ -72,15 +74,21 @@ func TestSecretIsRecreated(t *testing.T) {
 			t.Errorf("%s = %q, want %q", key, got, want)
 		}
 	}
+	// The standalone shows a secret only once, so the endpoint gets a new one.
+	if string(secret.Data["RESTIC_REST_PASSWORD"]) == string(old.Data["RESTIC_REST_PASSWORD"]) {
+		t.Error("the deleted Secret's credential was written again")
+	}
+	eventually(t, 30*time.Second, func() error {
+		if got := probe(t, endpointName(ns, "data-restic"), string(old.Data["RESTIC_REST_PASSWORD"])); got != futo.ProbeRejected {
+			return fmt.Errorf("the old credential is %s", got)
+		}
+		return nil
+	})
 
 	writeFile(t, ns, "data", "after")
 	backup(t, rs, "2")
 	claim(t, ns, "restored")
-	rd := destination(t, ns, "restore", "restored", "data-restic")
-	restore(t, rd, "1")
-	if got := readFile(t, ns, "restored"); got != "after" {
-		t.Errorf("restored %q, want %q", got, "after")
-	}
+	restoreInto(t, ns, "restored", "after")
 }
 
 // TestRestoreOnlyNeverCreates checks that a ReplicationDestination alone never gets a new repository.

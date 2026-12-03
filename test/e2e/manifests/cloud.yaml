@@ -208,7 +208,7 @@ spec:
             - { name: OIDC_DEVICE_CLIENT_ID, value: device client ID }
             - { name: OIDC_DEVICE_ALLOW_INSECURE, value: "true" }
             - { name: TOPOLOGY_FILE, value: /etc/yucca/topology.json }
-            - { name: API_ROOT, value: "http://yucca-api.futo.svc:3020/api" }
+            - { name: API_ROOT, value: "http://yucca-gateway.futo.svc:8080/api" }
             - { name: LEGACY_SITE_CODE, value: local }
             - { name: LEGACY_STORAGE_CLUSTER_CODE, value: local-dev }
           ports:
@@ -313,5 +313,76 @@ metadata:
   namespace: futo
 spec:
   selector: { app: yucca-meta }
+  ports:
+    - port: 8080
+---
+# yucca-api as clients reach it. While /fault/list-repositories exists, listing repositories fails and
+# everything else, creating repositories included, still works.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: yucca-gateway
+  namespace: futo
+data:
+  default.conf: |
+    server {
+        listen 8080;
+
+        location = /api/repository {
+            set $fault "";
+            if (-f /fault/list-repositories) {
+                set $fault "on";
+            }
+            if ($request_method = GET) {
+                set $fault "${fault}-get";
+            }
+            if ($fault = "on-get") {
+                return 502;
+            }
+            proxy_pass http://yucca-api.futo.svc:3020;
+        }
+
+        location / {
+            proxy_pass http://yucca-api.futo.svc:3020;
+        }
+    }
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: yucca-gateway
+  namespace: futo
+spec:
+  selector:
+    matchLabels: { app: yucca-gateway }
+  template:
+    metadata:
+      labels: { app: yucca-gateway }
+    spec:
+      containers:
+        - name: nginx
+          image: docker.io/nginxinc/nginx-unprivileged:1.31-alpine@sha256:2ddec616f1cb58bcac057aa388f28cb81e35137641ef4226d321714499329bd1
+          ports:
+            - containerPort: 8080
+          readinessProbe:
+            tcpSocket: { port: 8080 }
+            periodSeconds: 2
+          volumeMounts:
+            - { name: config, mountPath: /etc/nginx/conf.d, readOnly: true }
+            - { name: fault, mountPath: /fault }
+      volumes:
+        - name: config
+          configMap:
+            name: yucca-gateway
+        - name: fault
+          emptyDir: {}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: yucca-gateway
+  namespace: futo
+spec:
+  selector: { app: yucca-gateway }
   ports:
     - port: 8080

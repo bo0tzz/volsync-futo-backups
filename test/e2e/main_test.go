@@ -8,6 +8,7 @@ import (
 	"context"
 	"fmt"
 	"os"
+	"path/filepath"
 	"testing"
 	"time"
 
@@ -18,13 +19,13 @@ import (
 	"k8s.io/client-go/kubernetes"
 	clientgoscheme "k8s.io/client-go/kubernetes/scheme"
 	"k8s.io/client-go/rest"
+	"k8s.io/client-go/tools/clientcmd"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
-	"sigs.k8s.io/controller-runtime/pkg/client/config"
 )
 
 const (
-	// kubeContext is the only context the tests use, so they can't reach any other cluster.
+	// kubeContext is the only context the tests use.
 	kubeContext       = "kind-volsync-futo-backups-e2e"
 	operatorNamespace = "volsync-futo-backups"
 	operatorName      = "volsync-futo-backups"
@@ -46,9 +47,14 @@ func TestMain(m *testing.M) {
 
 func run(m *testing.M) int {
 	ctrl.SetLogger(logr.Discard())
-	var err error
-	if cfg, err = config.GetConfigWithContext(kubeContext); err != nil {
-		fmt.Fprintf(os.Stderr, "loading kubeconfig: %v\n", err)
+	// Only the kubeconfig e2e:up writes is read, never KUBECONFIG, ~/.kube/config or in-cluster config.
+	kubeconfig, err := clientcmd.LoadFromFile(filepath.Join("..", "..", ".e2e", "kubeconfig"))
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "loading the e2e cluster's kubeconfig: %v\n", err)
+		return 1
+	}
+	if cfg, err = clientcmd.NewNonInteractiveClientConfig(*kubeconfig, kubeContext, &clientcmd.ConfigOverrides{}, nil).ClientConfig(); err != nil {
+		fmt.Fprintf(os.Stderr, "loading the %s context: %v\n", kubeContext, err)
 		return 1
 	}
 	scheme := runtime.NewScheme()

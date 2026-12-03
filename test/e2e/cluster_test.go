@@ -5,6 +5,8 @@ package e2e
 import (
 	"context"
 	"fmt"
+	"net/http"
+	"net/url"
 	"strings"
 	"testing"
 	"time"
@@ -133,8 +135,9 @@ func optedIn() map[string]string {
 	return map[string]string{controller.AnnotationEnabled: "true"}
 }
 
-// source creates an opted-in ReplicationSource that backs up the claim to repository when triggered. It starts
-// paused: VolSync doesn't watch Secrets, and backs off for up to 16 minutes while the Secret is missing.
+// source creates an opted-in ReplicationSource that backs up the claim to repository when triggered, and then
+// forgets all but the last two snapshots and prunes. It starts paused: VolSync doesn't watch Secrets, and backs
+// off for up to 16 minutes while the Secret is missing.
 func source(t *testing.T, namespace, name, claim, repository string) *volsyncv1alpha1.ReplicationSource {
 	t.Helper()
 	rs := &volsyncv1alpha1.ReplicationSource{
@@ -145,6 +148,8 @@ func source(t *testing.T, namespace, name, claim, repository string) *volsyncv1a
 			Restic: &volsyncv1alpha1.ReplicationSourceResticSpec{
 				Repository:                     repository,
 				ReplicationSourceVolumeOptions: volsyncv1alpha1.ReplicationSourceVolumeOptions{CopyMethod: volsyncv1alpha1.CopyMethodDirect},
+				Retain:                         &volsyncv1alpha1.ResticRetainPolicy{Last: ptr.To("2")},
+				PruneIntervalDays:              ptr.To[int32](0),
 			},
 		},
 	}
@@ -387,6 +392,90 @@ func deletePods(t *testing.T, namespace, selector string) {
 			if !apierrors.IsNotFound(err) {
 				return err
 			}
+		}
+		return nil
+	})
+}
+
+// failRepositoryListings makes FUTO Backups fail to list repositories, while everything else, creating them
+// included, still works, until the returned function or the test's cleanup restores it.
+func failRepositoryListings(t *testing.T) func() {
+	t.Helper()
+	ctx := context.Background()
+	restore := func() {
+		if err := execIn(ctx, "futo", "app=yucca-gateway", "rm", "-f", "/fault/list-repositories"); err != nil {
+			t.Errorf("restoring repository listings: %v", err)
+		}
+	}
+	t.Cleanup(restore)
+	if err := execIn(ctx, "futo", "app=yucca-gateway", "touch", "/fault/list-repositories"); err != nil {
+		t.Fatal(err)
+	}
+	return restore
+}
+
+// deleteEndpoint deletes an endpoint from the standalone, which the operator never does.
+func deleteEndpoint(t *testing.T, id string) {
+	t.Helper()
+	ctx := context.Background()
+	api, err := openStandalone(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer api.close()
+	target := api.BaseURL + "/api/futo-backups/restic-endpoint/" + url.PathEscape(id)
+	if err := call(ctx, http.MethodDelete, target, apiKeyHeader(api.APIKey), nil, nil); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// probe checks a credential against the standalone's listener.
+func probe(t *testing.T, name, secret string) futo.Probe {
+	t.Helper()
+	ctx := context.Background()
+	base, stop, err := forward(ctx, operatorNamespace, "app=standalone", 22677)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer stop()
+	listener, err := futo.ListenerFromRepository("rest:"+base+"/", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	result, _ := listener.Probe(ctx, name, secret)
+	return result
+}
+
+// restoreInto restores the namespace's data-restic repository into the claim, and checks that the file in it
+// is want.
+func restoreInto(t *testing.T, namespace, claim, want string) {
+	t.Helper()
+	restore(t, destination(t, namespace, "restore", claim, "data-restic"), "1")
+	if got := readFile(t, namespace, claim); got != want {
+		t.Errorf("restored %q, want %q", got, want)
+	}
+}
+
+// breakRepository points the Secret elsewhere, and waits for the operator to repair it.
+func breakRepository(t *testing.T, namespace, name string) {
+	t.Helper()
+	ctx := context.Background()
+	secret, err := getSecret(namespace, name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	patch := client.MergeFrom(secret.DeepCopy())
+	secret.Data["RESTIC_REPOSITORY"] = []byte("rest:http://elsewhere/")
+	if err := k8s.Patch(ctx, secret, patch); err != nil {
+		t.Fatal(err)
+	}
+	eventually(t, time.Minute, func() error {
+		secret, err := getSecret(namespace, name)
+		if err != nil {
+			return err
+		}
+		if got := string(secret.Data["RESTIC_REPOSITORY"]); got != resticRepository {
+			return fmt.Errorf("RESTIC_REPOSITORY is still %q", got)
 		}
 		return nil
 	})

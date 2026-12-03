@@ -350,5 +350,6 @@ an image built by ko, a Helm chart, and release-please.
 - **Integration tests** with envtest and a fake standalone that implements the endpoint API and the
   listener's authentication.
 - **End-to-end tests** in kind: upstream VolSync, FUTO Backups' development stack (mock OIDC, yucca-api,
-  michael, object storage) and a standalone connected to it. They back up and restore real data, and cover
-  recovery after the Secrets or the standalone are lost.
+  michael, object storage) and a standalone connected to it. They back up, prune and restore real data, and
+  cover recovery after the Secrets or the standalone are lost, the operator restarts, a credential is
+  rotated elsewhere, and FUTO Backups is down or can create repositories but not list them.

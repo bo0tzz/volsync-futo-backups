@@ -17,7 +17,9 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/client-go/kubernetes/scheme"
 	"k8s.io/client-go/tools/portforward"
+	"k8s.io/client-go/tools/remotecommand"
 	"k8s.io/client-go/transport/spdy"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
@@ -30,19 +32,9 @@ const account = "e2e"
 // forward forwards a local port to port of a ready pod matching selector, and returns its URL and a function
 // that stops forwarding.
 func forward(ctx context.Context, namespace, selector string, port int) (string, func(), error) {
-	pods, err := clientset.CoreV1().Pods(namespace).List(ctx, metav1.ListOptions{LabelSelector: selector})
+	pod, err := readyPod(ctx, namespace, selector)
 	if err != nil {
 		return "", nil, err
-	}
-	var pod string
-	for _, p := range pods.Items {
-		if p.DeletionTimestamp == nil && podReady(&p) {
-			pod = p.Name
-			break
-		}
-	}
-	if pod == "" {
-		return "", nil, fmt.Errorf("no ready pod matches %s in %s", selector, namespace)
 	}
 
 	transport, upgrader, err := spdy.RoundTripperFor(cfg)
@@ -72,6 +64,39 @@ func forward(ctx context.Context, namespace, selector string, port int) (string,
 		return "", nil, err
 	}
 	return fmt.Sprintf("http://127.0.0.1:%d", ports[0].Local), func() { close(stop) }, nil
+}
+
+// readyPod returns the name of a ready pod matching selector.
+func readyPod(ctx context.Context, namespace, selector string) (string, error) {
+	pods, err := clientset.CoreV1().Pods(namespace).List(ctx, metav1.ListOptions{LabelSelector: selector})
+	if err != nil {
+		return "", err
+	}
+	for _, p := range pods.Items {
+		if p.DeletionTimestamp == nil && podReady(&p) {
+			return p.Name, nil
+		}
+	}
+	return "", fmt.Errorf("no ready pod matches %s in %s", selector, namespace)
+}
+
+// execIn runs command in a ready pod matching selector.
+func execIn(ctx context.Context, namespace, selector string, command ...string) error {
+	pod, err := readyPod(ctx, namespace, selector)
+	if err != nil {
+		return err
+	}
+	req := clientset.CoreV1().RESTClient().Post().Resource("pods").Namespace(namespace).Name(pod).SubResource("exec").
+		VersionedParams(&corev1.PodExecOptions{Command: command, Stdout: true, Stderr: true}, scheme.ParameterCodec)
+	executor, err := remotecommand.NewSPDYExecutor(cfg, http.MethodPost, req.URL())
+	if err != nil {
+		return err
+	}
+	var out bytes.Buffer
+	if err := executor.StreamWithContext(ctx, remotecommand.StreamOptions{Stdout: &out, Stderr: &out}); err != nil {
+		return fmt.Errorf("%v in %s: %w: %s", command, pod, err, out.String())
+	}
+	return nil
 }
 
 func podReady(pod *corev1.Pod) bool {
@@ -138,7 +163,7 @@ func connect(ctx context.Context) error {
 		return err
 	}
 	var created struct{ Secret string }
-	if err := call(ctx, http.MethodPost, api.BaseURL+"/api/futo-backups/api-key", session, map[string]string{"name": "e2e"}, &created); err != nil {
+	if err := call(ctx, http.MethodPost, api.BaseURL+"/api/futo-backups/api-key", sessionHeader(session), map[string]string{"name": "e2e"}, &created); err != nil {
 		return fmt.Errorf("creating an API key: %w", err)
 	}
 	if created.Secret == "" {
@@ -160,7 +185,7 @@ func connect(ctx context.Context) error {
 // and returns the session token it ends with.
 func deviceLogin(ctx context.Context, api, flow string) (string, error) {
 	var start struct{ DeviceCode, UserCode string }
-	if err := call(ctx, http.MethodPost, api+flow+"/authorize", "", nil, &start); err != nil {
+	if err := call(ctx, http.MethodPost, api+flow+"/authorize", nil, nil, &start); err != nil {
 		return "", fmt.Errorf("starting the device login: %w", err)
 	}
 	oidc, stop, err := forward(ctx, "futo", "app=mock-oidc", 8092)
@@ -169,12 +194,12 @@ func deviceLogin(ctx context.Context, api, flow string) (string, error) {
 	}
 	defer stop()
 	approve := oidc + "/api/form/device?" + url.Values{"user_code": {start.UserCode}, "sub": {account}}.Encode()
-	if err := call(ctx, http.MethodGet, approve, "", nil, nil); err != nil {
+	if err := call(ctx, http.MethodGet, approve, nil, nil, nil); err != nil {
 		return "", fmt.Errorf("approving the device login: %w", err)
 	}
 	for {
 		var poll struct{ Status, AccessToken, Reason string }
-		if err := call(ctx, http.MethodPost, api+flow+"/token", "", map[string]string{"deviceCode": start.DeviceCode}, &poll); err != nil {
+		if err := call(ctx, http.MethodPost, api+flow+"/token", nil, map[string]string{"deviceCode": start.DeviceCode}, &poll); err != nil {
 			return "", fmt.Errorf("polling the device login: %w", err)
 		}
 		switch poll.Status {
@@ -195,8 +220,18 @@ func deviceLogin(ctx context.Context, api, flow string) (string, error) {
 	}
 }
 
-// call sends body as JSON with an optional session cookie and decodes the response into out.
-func call(ctx context.Context, method, target, session string, body, out any) error {
+// sessionHeader authenticates a request with a session token.
+func sessionHeader(token string) http.Header {
+	return http.Header{"Cookie": {(&http.Cookie{Name: "sdk-session", Value: token}).String()}}
+}
+
+// apiKeyHeader authenticates a request with an API key.
+func apiKeyHeader(key string) http.Header {
+	return http.Header{"Authorization": {"Bearer " + key}}
+}
+
+// call sends body as JSON with header and decodes the response into out.
+func call(ctx context.Context, method, target string, header http.Header, body, out any) error {
 	var reader io.Reader
 	if body != nil {
 		data, err := json.Marshal(body)
@@ -212,8 +247,8 @@ func call(ctx context.Context, method, target, session string, body, out any) er
 	if body != nil {
 		req.Header.Set("Content-Type", "application/json")
 	}
-	if session != "" {
-		req.AddCookie(&http.Cookie{Name: "sdk-session", Value: session})
+	for k, v := range header {
+		req.Header[k] = v
 	}
 	resp, err := (&http.Client{Timeout: 30 * time.Second}).Do(req)
 	if err != nil {
