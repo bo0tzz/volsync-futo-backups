@@ -10,7 +10,7 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 
-	"github.com/bo0tzz/volsync-futo-backups/internal/futo/futotest"
+	"github.com/futo-org/volsync-futo-backups/internal/futo/futotest"
 )
 
 func newEnvironment(t *testing.T) (*Environment, *futotest.Server) {

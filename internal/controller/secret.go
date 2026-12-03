@@ -11,7 +11,7 @@ import (
 	"k8s.io/apimachinery/pkg/types"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
-	"github.com/bo0tzz/volsync-futo-backups/internal/futo"
+	"github.com/futo-org/volsync-futo-backups/internal/futo"
 )
 
 // writeSecret creates or updates the Secret to hold the credential. RESTIC_PASSWORD is only written when the

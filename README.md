@@ -49,7 +49,7 @@ Create these Secrets in the operator's namespace:
 
 ### 3. Install the chart
 
-The chart is `oci://ghcr.io/bo0tzz/charts/volsync-futo-backups`. Install it in the same namespace, with
+The chart is `oci://ghcr.io/futo-org/charts/volsync-futo-backups`. Install it in the same namespace, with
 `clusterName` set:
 
 ```yaml
@@ -93,7 +93,7 @@ are `http://futo-backups.<namespace>.svc:22676` and `rest:http://futo-backups.<n
 
 ## Usage
 
-Add the `volsync-futo-backups.bo0tzz.me/enabled: "true"` annotation to a ReplicationSource or
+Add the `backups.futo.tech/enabled: "true"` annotation to a ReplicationSource or
 ReplicationDestination, and set `spec.restic.repository` to the name of a Secret that doesn't exist yet. The
 operator creates that Secret.
 
@@ -104,7 +104,7 @@ metadata:
   name: paperless
   namespace: documents
   annotations:
-    volsync-futo-backups.bo0tzz.me/enabled: "true"
+    backups.futo.tech/enabled: "true"
 spec:
   sourcePVC: paperless-data
   trigger:
@@ -127,11 +127,11 @@ one instead of restoring nothing.
 
 | Annotation | Effect |
 |---|---|
-| `volsync-futo-backups.bo0tzz.me/enabled: "true"` | Opts the object in. |
-| `volsync-futo-backups.bo0tzz.me/endpoint-name` | Overrides the endpoint name. Use it to keep a repository when an app moves to another namespace. |
-| `volsync-futo-backups.bo0tzz.me/repository-id` | Uses only this repository. The operator never creates a repository for the Secret, and won't use an endpoint that serves a different one. |
+| `backups.futo.tech/enabled: "true"` | Opts the object in. |
+| `backups.futo.tech/endpoint-name` | Overrides the endpoint name. Use it to keep a repository when an app moves to another namespace. |
+| `backups.futo.tech/repository-id` | Uses only this repository. The operator never creates a repository for the Secret, and won't use an endpoint that serves a different one. |
 
-The Secret's `volsync-futo-backups.bo0tzz.me/status` annotation shows the last decision the operator recorded:
+The Secret's `backups.futo.tech/status` annotation shows the last decision the operator recorded:
 `Ready`, `RepositoryGone`, or the reason it refused to act. Refusals and other problems with a Secret are also
 recorded as Warning events on the ReplicationSources and ReplicationDestinations that use it. The operator
 also records a Warning event before it creates each new repository. Other errors, such as the standalone

@@ -48,5 +48,5 @@ PRs are squash-merged under their title, which is a conventional commit too.
 ## Releases
 
 release-please opens a release PR from the conventional commits on `main`. Merging it tags the release, and
-publishes the image to `ghcr.io/bo0tzz/volsync-futo-backups` and the chart to
-`oci://ghcr.io/bo0tzz/charts/volsync-futo-backups`, with the same version.
+publishes the image to `ghcr.io/futo-org/volsync-futo-backups` and the chart to
+`oci://ghcr.io/futo-org/charts/volsync-futo-backups`, with the same version.

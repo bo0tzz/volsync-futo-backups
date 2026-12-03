@@ -17,7 +17,7 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/bo0tzz/volsync-futo-backups/internal/futo"
+	"github.com/futo-org/volsync-futo-backups/internal/futo"
 )
 
 var namePattern = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{0,62}$`)

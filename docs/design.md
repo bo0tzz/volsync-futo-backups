@@ -75,7 +75,7 @@ A ReplicationSource or ReplicationDestination opts in with an annotation:
 ```yaml
 metadata:
   annotations:
-    volsync-futo-backups.bo0tzz.me/enabled: "true"
+    backups.futo.tech/enabled: "true"
 spec:
   restic:
     repository: immich-restic
@@ -90,8 +90,8 @@ Optional annotations, on any of the objects that name the Secret; where several 
 
 | Annotation | Effect |
 |---|---|
-| `volsync-futo-backups.bo0tzz.me/endpoint-name` | Uses this endpoint name instead of the derived one, for example to keep a repository when an app moves namespace |
-| `volsync-futo-backups.bo0tzz.me/repository-id` | Only ever uses this repository: never creates one, and refuses an endpoint that serves another |
+| `backups.futo.tech/endpoint-name` | Uses this endpoint name instead of the derived one, for example to keep a repository when an app moves namespace |
+| `backups.futo.tech/repository-id` | Only ever uses this repository: never creates one, and refuses an endpoint that serves another |
 
 ## Identity
 
@@ -212,10 +212,10 @@ metadata:
   labels:
     app.kubernetes.io/managed-by: volsync-futo-backups
   annotations:
-    volsync-futo-backups.bo0tzz.me/endpoint-name: clusterfuck_immich_immich-restic
-    volsync-futo-backups.bo0tzz.me/endpoint-id: 0b5f...
-    volsync-futo-backups.bo0tzz.me/repository-id: 9c1e...
-    volsync-futo-backups.bo0tzz.me/status: Ready
+    backups.futo.tech/endpoint-name: clusterfuck_immich_immich-restic
+    backups.futo.tech/endpoint-id: 0b5f...
+    backups.futo.tech/repository-id: 9c1e...
+    backups.futo.tech/status: Ready
 type: Opaque
 data:
   RESTIC_REPOSITORY: ...

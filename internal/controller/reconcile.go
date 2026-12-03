@@ -17,9 +17,9 @@ import (
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
-	"github.com/bo0tzz/volsync-futo-backups/internal/decide"
-	"github.com/bo0tzz/volsync-futo-backups/internal/futo"
-	"github.com/bo0tzz/volsync-futo-backups/internal/track"
+	"github.com/futo-org/volsync-futo-backups/internal/decide"
+	"github.com/futo-org/volsync-futo-backups/internal/futo"
+	"github.com/futo-org/volsync-futo-backups/internal/track"
 )
 
 const (

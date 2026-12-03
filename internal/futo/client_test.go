@@ -7,8 +7,8 @@ import (
 	"slices"
 	"testing"
 
-	"github.com/bo0tzz/volsync-futo-backups/internal/futo"
-	"github.com/bo0tzz/volsync-futo-backups/internal/futo/futotest"
+	"github.com/futo-org/volsync-futo-backups/internal/futo"
+	"github.com/futo-org/volsync-futo-backups/internal/futo/futotest"
 )
 
 func newClient(t *testing.T) (*futo.Client, *futotest.Server) {
