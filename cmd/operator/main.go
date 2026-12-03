@@ -100,6 +100,10 @@ func main() {
 		log.Error(err, "unable to set up health check")
 		os.Exit(1)
 	}
+	if err := mgr.Add(env); err != nil {
+		log.Error(err, "unable to set up the environment check")
+		os.Exit(1)
+	}
 	if err := mgr.AddReadyzCheck("readyz", env.Ready); err != nil {
 		log.Error(err, "unable to set up ready check")
 		os.Exit(1)
