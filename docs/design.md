@@ -171,7 +171,9 @@ standalone's Service queue every managed Secret.
 
 Refusing means emitting a Warning event on the objects that name the Secret, recording the reason in the
 Secret's status annotation if the Secret exists, and requeueing with backoff. Nothing is created, rotated
-or overwritten, and an existing Secret keeps its credential.
+or overwritten, and an existing Secret keeps its credential. The backoff, for refusals and errors alike,
+grows to the resync period and no further, so Secrets recover within one resync period of the standalone
+or FUTO Backups recovering.
 
 Creating a new repository (6.6) writes a Warning `CreatingRepository` event on every object naming the
 Secret *before* the call, so a create whose answer is lost is still on record. If the events can't be
@@ -264,7 +266,7 @@ The operator runs in the standalone's namespace.
 | `--service` | `futo-backups` | Service in the operator's namespace that exposes the standalone |
 | `--api-url` | from `--service` | Overrides the API's base URL |
 | `--restic-url` | from `--service` | Overrides `RESTIC_REPOSITORY`. Must be `rest:http://` or `rest:https://` with no user or password: restic ignores `RESTIC_REST_USERNAME` and `RESTIC_REST_PASSWORD` when the URL has them, so every mover would use the same endpoint |
-| `--resync-period` | `5m` | How often each Secret's credential is checked |
+| `--resync-period` | `5m` | How often each Secret's credential is checked, and the longest wait before retrying a failure |
 | `--create-hold-off` | `10m` | How long no repository is created after the operator starts, or for an endpoint name after a create whose outcome is unknown. Only lowered in tests |
 
 The API key is required, and the standalone must require authentication. Only then is every call bound to

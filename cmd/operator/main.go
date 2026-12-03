@@ -36,7 +36,7 @@ func main() {
 	flag.StringVar(&opts.Service, "service", "futo-backups", "Service that exposes the standalone.")
 	flag.StringVar(&opts.APIURL, "api-url", "", "The standalone API's base URL, instead of the one found through --service.")
 	flag.StringVar(&opts.ResticURL, "restic-url", "", "RESTIC_REPOSITORY for every Secret, instead of the one found through --service.")
-	flag.DurationVar(&opts.ResyncPeriod, "resync-period", 5*time.Minute, "How often each Secret's credential is checked.")
+	flag.DurationVar(&opts.ResyncPeriod, "resync-period", 5*time.Minute, "How often each Secret's credential is checked, and the longest wait before retrying a failure.")
 	flag.DurationVar(&createHoldOff, "create-hold-off", track.CreateHoldOff, "How long no repository is created after the operator starts, or for an endpoint name after a create whose outcome is unknown. Only lower it in tests.")
 	logOpts := zap.Options{}
 	logOpts.BindFlags(flag.CommandLine)
