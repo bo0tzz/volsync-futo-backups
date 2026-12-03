@@ -1,5 +1,21 @@
 # Changelog
 
+## [0.2.0](https://github.com/futo-org/volsync-futo-backups/compare/v0.1.0...v0.2.0) (2026-12-03)
+
+
+### ⚠ BREAKING CHANGES
+
+* the image and chart moved to ghcr.io/futo-org/volsync-futo-backups and oci://ghcr.io/futo-org/charts/volsync-futo-backups, and the annotations moved from volsync-futo-backups.bo0tzz.me/ to backups.futo.tech/. After upgrading, rename the annotations on your ReplicationSources and ReplicationDestinations, and on the Secrets the operator manages so that it keeps their credentials and repository pins.
+
+### Features
+
+* move to futo-org ([#26](https://github.com/futo-org/volsync-futo-backups/issues/26)) ([4cb9889](https://github.com/futo-org/volsync-futo-backups/commit/4cb98897a1c84b53af45025dac9b9d79f2fa057a))
+
+
+### Bug Fixes
+
+* check readiness in the background ([#6](https://github.com/futo-org/volsync-futo-backups/issues/6)) ([8c4332f](https://github.com/futo-org/volsync-futo-backups/commit/8c4332fab2cc4c01a072b10765445d45b53e7767))
+
 ## 0.1.0 (2026-12-03)
 
 
