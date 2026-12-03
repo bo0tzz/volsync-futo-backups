@@ -9,8 +9,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/bo0tzz/volsync-futo-backups/internal/controller"
-	"github.com/bo0tzz/volsync-futo-backups/internal/futo"
+	"github.com/futo-org/volsync-futo-backups/internal/controller"
+	"github.com/futo-org/volsync-futo-backups/internal/futo"
 )
 
 // TestBackupAndRestore backs up a volume through a new repository and restores it into another.

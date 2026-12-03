@@ -1,4 +1,4 @@
-module github.com/bo0tzz/volsync-futo-backups
+module github.com/futo-org/volsync-futo-backups
 
 go 1.27.4
 

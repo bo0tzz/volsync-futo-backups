@@ -19,7 +19,7 @@ resticUrl: ""
 resyncPeriod: 5m
 
 image:
-  repository: ghcr.io/bo0tzz/volsync-futo-backups
+  repository: ghcr.io/futo-org/volsync-futo-backups
   tag: ""
   pullPolicy: IfNotPresent
 imagePullSecrets: []

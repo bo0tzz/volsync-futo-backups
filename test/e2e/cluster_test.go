@@ -22,8 +22,8 @@ import (
 	"k8s.io/utils/ptr"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
-	"github.com/bo0tzz/volsync-futo-backups/internal/controller"
-	"github.com/bo0tzz/volsync-futo-backups/internal/futo"
+	"github.com/futo-org/volsync-futo-backups/internal/controller"
+	"github.com/futo-org/volsync-futo-backups/internal/futo"
 )
 
 const syncTimeout = 5 * time.Minute

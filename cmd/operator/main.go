@@ -16,10 +16,10 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/log/zap"
 	metricsserver "sigs.k8s.io/controller-runtime/pkg/metrics/server"
 
-	"github.com/bo0tzz/volsync-futo-backups/internal/controller"
-	"github.com/bo0tzz/volsync-futo-backups/internal/futo"
-	"github.com/bo0tzz/volsync-futo-backups/internal/naming"
-	"github.com/bo0tzz/volsync-futo-backups/internal/track"
+	"github.com/futo-org/volsync-futo-backups/internal/controller"
+	"github.com/futo-org/volsync-futo-backups/internal/futo"
+	"github.com/futo-org/volsync-futo-backups/internal/naming"
+	"github.com/futo-org/volsync-futo-backups/internal/track"
 )
 
 func main() {
@@ -82,7 +82,7 @@ func main() {
 		Metrics:                       metricsserver.Options{BindAddress: metricsAddr},
 		HealthProbeBindAddress:        probeAddr,
 		LeaderElection:                leaderElect,
-		LeaderElectionID:              "volsync-futo-backups.bo0tzz.me",
+		LeaderElectionID:              "volsync.backups.futo.tech",
 		LeaderElectionNamespace:       opts.Namespace,
 		LeaderElectionReleaseOnCancel: true,
 	})

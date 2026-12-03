@@ -8,7 +8,7 @@ import (
 
 	"k8s.io/apimachinery/pkg/util/sets"
 
-	"github.com/bo0tzz/volsync-futo-backups/internal/futo"
+	"github.com/futo-org/volsync-futo-backups/internal/futo"
 )
 
 // Facts is what's known when deciding. Attachable and All are fetched only when Decide asks for them.

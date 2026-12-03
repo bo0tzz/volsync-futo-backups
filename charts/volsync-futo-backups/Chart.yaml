@@ -4,6 +4,6 @@ description: Restic endpoints from FUTO Backups for VolSync
 type: application
 version: 0.1.0
 appVersion: 0.1.0
-home: https://github.com/bo0tzz/volsync-futo-backups
+home: https://github.com/futo-org/volsync-futo-backups
 sources:
-  - https://github.com/bo0tzz/volsync-futo-backups
+  - https://github.com/futo-org/volsync-futo-backups

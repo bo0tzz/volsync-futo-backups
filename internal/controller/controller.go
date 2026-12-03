@@ -20,11 +20,11 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/handler"
 	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 
-	"github.com/bo0tzz/volsync-futo-backups/internal/track"
+	"github.com/futo-org/volsync-futo-backups/internal/track"
 )
 
 const (
-	prefix = "volsync-futo-backups.bo0tzz.me/"
+	prefix = "backups.futo.tech/"
 
 	// AnnotationEnabled opts a ReplicationSource or ReplicationDestination in.
 	AnnotationEnabled = prefix + "enabled"

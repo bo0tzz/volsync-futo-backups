@@ -15,9 +15,9 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
-	"github.com/bo0tzz/volsync-futo-backups/internal/controller"
-	"github.com/bo0tzz/volsync-futo-backups/internal/decide"
-	"github.com/bo0tzz/volsync-futo-backups/internal/futo"
+	"github.com/futo-org/volsync-futo-backups/internal/controller"
+	"github.com/futo-org/volsync-futo-backups/internal/decide"
+	"github.com/futo-org/volsync-futo-backups/internal/futo"
 )
 
 // TestOperatorRestart restarts the operator: it neither rotates working credentials nor creates endpoints.
