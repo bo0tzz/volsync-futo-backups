@@ -25,6 +25,10 @@
       "groupName": "kubernetes"
     },
     {
+      "matchPackageNames": ["github.com/backube/volsync", "backube/volsync"],
+      "groupName": "volsync"
+    },
+    {
       "matchFileNames": [".ko.yaml"],
       "pinDigests": true
     }

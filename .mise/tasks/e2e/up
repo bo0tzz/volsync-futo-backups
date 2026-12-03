@@ -23,10 +23,11 @@ if [ ! -d "$snapshotter" ]; then
 fi
 k apply --server-side -k "$snapshotter/client/config/crd"
 
-helm upgrade --install volsync volsync --repo https://backube.github.io/helm-charts --version "$E2E_VOLSYNC_VERSION" \
+helm upgrade --install volsync volsync --repo https://backube.github.io/helm-charts --version "${E2E_VOLSYNC_VERSION#v}" \
   --kube-context "$context" --namespace volsync-system --create-namespace --wait --timeout 180s
-helm upgrade --install cnpg cloudnative-pg --repo https://cloudnative-pg.github.io/charts --version "$E2E_CNPG_VERSION" \
-  --kube-context "$context" --namespace cnpg-system --create-namespace --wait --timeout 180s
+k apply --server-side \
+  -f "https://github.com/cloudnative-pg/cloudnative-pg/releases/download/$E2E_CNPG_VERSION/cnpg-${E2E_CNPG_VERSION#v}.yaml"
+k --namespace cnpg-system rollout status deployment/cnpg-controller-manager --timeout 180s
 
 # FUTO Backups' services run at the version of the standalone in the example.
 futo_version="$(sed -n 's|^ *image: ghcr.io/futo-org/backups/standalone:\([^@ ]*\).*|\1|p' example/standalone.yaml)"
