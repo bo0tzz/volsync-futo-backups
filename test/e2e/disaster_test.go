@@ -59,13 +59,12 @@ func TestCloudOutageNeverCreates(t *testing.T) {
 	writeFile(t, ns, "data", "during")
 	rs := source(t, ns, "data", "data", "data-restic")
 	// Longer than the operator's create hold-off and resync period.
-	deadline := time.Now().Add(45 * time.Second)
-	for time.Now().Before(deadline) {
+	consistently(t, 45*time.Second, func() error {
 		if _, err := getSecret(ns, "data-restic"); err == nil {
-			t.Fatal("the Secret was written while FUTO's API was down")
+			return errors.New("the Secret was written while FUTO's API was down")
 		}
-		time.Sleep(time.Second)
-	}
+		return nil
+	})
 
 	scale(t, "futo", "yucca-api", 1)
 	ready(t, ns, "data-restic")
@@ -94,13 +93,12 @@ func TestListingFailureNeverCreates(t *testing.T) {
 		t.Fatal(err)
 	}
 	// Longer than the operator's create hold-off and resync period.
-	deadline := time.Now().Add(45 * time.Second)
-	for time.Now().Before(deadline) {
+	consistently(t, 45*time.Second, func() error {
 		if _, err := getSecret(ns, "data-restic"); !apierrors.IsNotFound(err) {
-			t.Fatalf("the Secret was written while repositories couldn't be listed: %v", err)
+			return fmt.Errorf("the Secret was written while repositories couldn't be listed: %v", err)
 		}
-		time.Sleep(time.Second)
-	}
+		return nil
+	})
 	if _, ok := endpoints(t)[name]; ok {
 		t.Fatal("an endpoint was created while repositories couldn't be listed")
 	}

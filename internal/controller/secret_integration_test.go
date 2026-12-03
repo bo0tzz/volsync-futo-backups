@@ -168,7 +168,7 @@ func TestRotatesWrongCredential(t *testing.T) {
 	for range track.ConfirmProbes {
 		touch(t, src)
 		time.Sleep(time.Second)
-		clock.advance(track.ConfirmAfter)
+		clock.Step(track.ConfirmAfter)
 	}
 	touch(t, src)
 	after := ready(t, ns, "app-restic")
@@ -369,7 +369,7 @@ func TestLostRotationIsLimited(t *testing.T) {
 		return nil
 	})
 
-	clock.advance(track.RotationInterval)
+	clock.Step(track.RotationInterval)
 	touch(t, src)
 	ready(t, ns, "app-restic")
 }

@@ -5,10 +5,10 @@ package controller_test
 import (
 	"context"
 	"fmt"
+	"maps"
 	"net/http"
 	"os"
 	"path/filepath"
-	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -20,7 +20,9 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	utilruntime "k8s.io/apimachinery/pkg/util/runtime"
+	"k8s.io/apimachinery/pkg/util/wait"
 	clientgoscheme "k8s.io/client-go/kubernetes/scheme"
+	clocktesting "k8s.io/utils/clock/testing"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/envtest"
@@ -46,27 +48,9 @@ const (
 var (
 	k8s        client.Client
 	standalone *futotest.Server
-	clock      = &testClock{t: time.Date(2026, 12, 3, 0, 0, 0, 0, time.UTC)}
+	clock      = clocktesting.NewFakeClock(time.Date(2026, 12, 3, 0, 0, 0, 0, time.UTC))
 	listener   *futo.Listener
 )
-
-// testClock is the tracker's clock, which tests move forward to skip waits.
-type testClock struct {
-	mu sync.Mutex
-	t  time.Time
-}
-
-func (c *testClock) now() time.Time {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	return c.t
-}
-
-func (c *testClock) advance(d time.Duration) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	c.t = c.t.Add(d)
-}
 
 func TestMain(m *testing.M) {
 	os.Exit(run(m))
@@ -121,8 +105,8 @@ func run(m *testing.M) int {
 		fmt.Fprintf(os.Stderr, "listener: %v\n", err)
 		return 1
 	}
-	tracker := track.New(clock.now, holdOff)
-	clock.advance(holdOff)
+	tracker := track.New(clock.Now, holdOff)
+	clock.Step(holdOff)
 
 	mgr, err := ctrl.NewManager(cfg, ctrl.Options{
 		Scheme:  scheme,
@@ -179,9 +163,7 @@ func create(t *testing.T, o client.Object) {
 
 func optIn(extra map[string]string) map[string]string {
 	annotations := map[string]string{controller.AnnotationEnabled: "true"}
-	for k, v := range extra {
-		annotations[k] = v
-	}
+	maps.Copy(annotations, extra)
 	return annotations
 }
 
@@ -207,28 +189,26 @@ func destination(namespace, name, repository string, annotations map[string]stri
 // eventually polls check until it succeeds, or fails the test with its last error.
 func eventually(t *testing.T, check func() error) {
 	t.Helper()
-	deadline := time.Now().Add(20 * time.Second)
-	for {
-		err := check()
-		if err == nil {
-			return
-		}
-		if time.Now().After(deadline) {
-			t.Fatal(err)
-		}
-		time.Sleep(100 * time.Millisecond)
+	var last error
+	err := wait.PollUntilContextTimeout(context.Background(), 100*time.Millisecond, 20*time.Second, true, func(context.Context) (bool, error) {
+		last = check()
+		return last == nil, nil
+	})
+	if err != nil {
+		t.Fatalf("%v: %v", err, last)
 	}
 }
 
 // consistently fails the test if check fails within a few seconds.
 func consistently(t *testing.T, check func() error) {
 	t.Helper()
-	deadline := time.Now().Add(3 * time.Second)
-	for time.Now().Before(deadline) {
-		if err := check(); err != nil {
-			t.Fatal(err)
-		}
-		time.Sleep(100 * time.Millisecond)
+	var failed error
+	_ = wait.PollUntilContextTimeout(context.Background(), 100*time.Millisecond, 3*time.Second, true, func(context.Context) (bool, error) {
+		failed = check()
+		return failed != nil, nil
+	})
+	if failed != nil {
+		t.Fatal(failed)
 	}
 }
 

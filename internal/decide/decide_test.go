@@ -1,6 +1,7 @@
 package decide
 
 import (
+	"slices"
 	"testing"
 
 	"github.com/bo0tzz/volsync-futo-backups/internal/futo"
@@ -231,21 +232,8 @@ func completeLook(f Facts) bool {
 	if f.Attachable == nil || f.All == nil || f.EndpointsAfter == nil || f.AttachableAfter == nil || !f.HasSource || f.CreateHeldOff || f.NewRepositoriesHeldOff || f.RecordedRepository != "" {
 		return false
 	}
-	if len(f.Endpoints) != len(f.EndpointsAfter) {
+	if !slices.Equal(f.Endpoints, f.EndpointsAfter) || !slices.Equal(f.Attachable, f.AttachableAfter) {
 		return false
-	}
-	for i := range f.Endpoints {
-		if f.Endpoints[i] != f.EndpointsAfter[i] {
-			return false
-		}
-	}
-	if len(f.Attachable) != len(f.AttachableAfter) {
-		return false
-	}
-	for i := range f.Attachable {
-		if f.Attachable[i] != f.AttachableAfter[i] {
-			return false
-		}
 	}
 	ids := map[string]bool{}
 	for _, r := range f.All {

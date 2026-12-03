@@ -4,24 +4,21 @@ import (
 	"testing"
 	"time"
 
+	clocktesting "k8s.io/utils/clock/testing"
+
 	"github.com/bo0tzz/volsync-futo-backups/internal/futo"
 )
 
-type clock struct{ t time.Time }
-
-func (c *clock) now() time.Time          { return c.t }
-func (c *clock) advance(d time.Duration) { c.t = c.t.Add(d) }
-
-func newTracker() (*Tracker, *clock) {
-	c := &clock{t: time.Date(2026, 12, 3, 0, 0, 0, 0, time.UTC)}
-	return New(c.now, 0), c
+func newTracker() (*Tracker, *clocktesting.FakeClock) {
+	c := clocktesting.NewFakeClock(time.Date(2026, 12, 3, 0, 0, 0, 0, time.UTC))
+	return New(c.Now, 0), c
 }
 
 func TestWrongNeedsRejectionsSpanningTheInterval(t *testing.T) {
 	tr, c := newTracker()
 	tr.Observe("e", "s", futo.ProbeRejected)
 	tr.Observe("e", "s", futo.ProbeRejected)
-	c.advance(2 * time.Minute)
+	c.Step(2 * time.Minute)
 	if tr.Wrong("e", "s") {
 		t.Fatal("wrong after two rejections")
 	}
@@ -39,11 +36,11 @@ func TestWaitingDoesNotMakeRejectionsSpan(t *testing.T) {
 	for range 5 {
 		tr.Observe("e", "s", futo.ProbeRejected)
 	}
-	c.advance(30 * time.Second)
+	c.Step(30 * time.Second)
 	if tr.Wrong("e", "s") {
 		t.Fatal("wrong within the first minute")
 	}
-	c.advance(time.Hour)
+	c.Step(time.Hour)
 	if tr.Wrong("e", "s") {
 		t.Fatal("wrong without a rejection after the first minute")
 	}
@@ -61,7 +58,7 @@ func TestAcceptanceResets(t *testing.T) {
 	tr, c := newTracker()
 	tr.Observe("e", "s", futo.ProbeRejected)
 	tr.Observe("e", "s", futo.ProbeRejected)
-	c.advance(2 * time.Minute)
+	c.Step(2 * time.Minute)
 	tr.Observe("e", "s", futo.ProbeWorks)
 	tr.Observe("e", "s", futo.ProbeRejected)
 	if tr.Wrong("e", "s") {
@@ -74,7 +71,7 @@ func TestUnknownKeepsRejections(t *testing.T) {
 	tr.Observe("e", "s", futo.ProbeRejected)
 	tr.Observe("e", "s", futo.ProbeUnknown)
 	tr.Observe("e", "s", futo.ProbeRejected)
-	c.advance(2 * time.Minute)
+	c.Step(2 * time.Minute)
 	tr.Observe("e", "s", futo.ProbeRejected)
 	if !tr.Wrong("e", "s") {
 		t.Fatal("an unknown probe reset the rejections")
@@ -85,17 +82,17 @@ func TestCredentialsAreSeparate(t *testing.T) {
 	tr, c := newTracker()
 	tr.Observe("e", "old", futo.ProbeRejected)
 	tr.Observe("e", "old", futo.ProbeRejected)
-	c.advance(2 * time.Minute)
+	c.Step(2 * time.Minute)
 	tr.Observe("e", "old", futo.ProbeRejected)
 	if !tr.Wrong("e", "old") || tr.Wrong("e", "new") || tr.Wrong("other", "old") {
 		t.Fatal("rejections leaked between credentials")
 	}
 }
 
-func rejectUntilWrong(tr *Tracker, c *clock, endpointID, secret string) {
+func rejectUntilWrong(tr *Tracker, c *clocktesting.FakeClock, endpointID, secret string) {
 	for range ConfirmProbes {
 		tr.Observe(endpointID, secret, futo.ProbeRejected)
-		c.advance(ConfirmAfter)
+		c.Step(ConfirmAfter)
 	}
 }
 
@@ -111,7 +108,7 @@ func TestRotationLimited(t *testing.T) {
 	if tr.RotationLimited("other") != nil {
 		t.Fatal("another endpoint is limited")
 	}
-	c.advance(RotationInterval)
+	c.Step(RotationInterval)
 	if r := tr.RotationLimited("e"); r != nil {
 		t.Fatalf("RotationLimited() an interval later = %+v", r)
 	}
@@ -134,7 +131,7 @@ func TestRotationStopped(t *testing.T) {
 		t.Fatalf("RotationStopped() after the rotation's own credential was rejected = %+v", r)
 	}
 	tr.Rotated("e", "newer")
-	c.advance(24 * time.Hour)
+	c.Step(24 * time.Hour)
 	if tr.RotationStopped("e") == nil {
 		t.Fatal("a later rotation or time cleared the stop")
 	}
@@ -152,7 +149,7 @@ func TestCreateHoldOff(t *testing.T) {
 	if !tr.CreateHeldOff("n") || tr.CreateHeldOff("other") {
 		t.Fatal("hold-off wrong")
 	}
-	c.advance(CreateHoldOff)
+	c.Step(CreateHoldOff)
 	if tr.CreateHeldOff("n") {
 		t.Fatal("still held off after the hold-off")
 	}
@@ -163,21 +160,21 @@ func TestNewRepositoriesHeldOffAfterStart(t *testing.T) {
 	if !tr.NewRepositoriesHeldOff() {
 		t.Fatal("not held off at start")
 	}
-	c.advance(CreateHoldOff - time.Second)
+	c.Step(CreateHoldOff - time.Second)
 	if !tr.NewRepositoriesHeldOff() {
 		t.Fatal("not held off just before the hold-off ends")
 	}
-	c.advance(time.Second)
+	c.Step(time.Second)
 	if tr.NewRepositoriesHeldOff() {
 		t.Fatal("still held off after the hold-off")
 	}
 }
 
 func TestCustomHoldOff(t *testing.T) {
-	c := &clock{t: time.Date(2026, 12, 3, 0, 0, 0, 0, time.UTC)}
-	tr := New(c.now, time.Minute)
+	c := clocktesting.NewFakeClock(time.Date(2026, 12, 3, 0, 0, 0, 0, time.UTC))
+	tr := New(c.Now, time.Minute)
 	tr.CreateUnknown("n")
-	c.advance(time.Minute)
+	c.Step(time.Minute)
 	if tr.NewRepositoriesHeldOff() || tr.CreateHeldOff("n") {
 		t.Fatal("held off past a custom hold-off")
 	}
@@ -219,7 +216,7 @@ func TestRotationUnknownIsLimited(t *testing.T) {
 	if tr.RotationStopped("e") != nil {
 		t.Fatal("stopped by a rotation whose secret was never returned")
 	}
-	c.advance(RotationInterval)
+	c.Step(RotationInterval)
 	if tr.RotationLimited("e") != nil {
 		t.Fatal("still limited an interval later")
 	}

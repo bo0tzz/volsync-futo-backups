@@ -9,7 +9,7 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	eventsv1 "k8s.io/api/events/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
-	"sigs.k8s.io/controller-runtime/pkg/client/apiutil"
+	"k8s.io/client-go/tools/reference"
 )
 
 // event records an event on every object naming the Secret.
@@ -28,21 +28,14 @@ func (r *Reconciler) warnNow(ctx context.Context, g *group, action, reason, note
 	}
 	now := time.Now()
 	for _, o := range g.objects() {
-		gvk, err := apiutil.GVKForObject(o, r.Scheme())
+		ref, err := reference.GetReference(r.Scheme(), o)
 		if err != nil {
 			return err
 		}
 		event := &eventsv1.Event{
-			ObjectMeta: metav1.ObjectMeta{Name: fmt.Sprintf("%s.%x", o.GetName(), now.UnixNano()), Namespace: o.GetNamespace()},
-			EventTime:  metav1.NewMicroTime(now),
-			Regarding: corev1.ObjectReference{
-				APIVersion:      gvk.GroupVersion().String(),
-				Kind:            gvk.Kind,
-				Namespace:       o.GetNamespace(),
-				Name:            o.GetName(),
-				UID:             o.GetUID(),
-				ResourceVersion: o.GetResourceVersion(),
-			},
+			ObjectMeta:          metav1.ObjectMeta{Name: fmt.Sprintf("%s.%x", o.GetName(), now.UnixNano()), Namespace: o.GetNamespace()},
+			EventTime:           metav1.NewMicroTime(now),
+			Regarding:           *ref,
 			ReportingController: ManagedBy,
 			ReportingInstance:   ManagedBy + "-" + instance,
 			Action:              action,

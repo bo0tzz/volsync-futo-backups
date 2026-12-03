@@ -6,6 +6,8 @@ import (
 	"slices"
 	"strings"
 
+	"k8s.io/apimachinery/pkg/util/sets"
+
 	"github.com/bo0tzz/volsync-futo-backups/internal/futo"
 )
 
@@ -172,7 +174,7 @@ func Decide(f Facts) Action {
 	if f.EndpointsAfter == nil {
 		return Action{Kind: NeedEndpointsAfter}
 	}
-	if !sameElements(f.Endpoints, f.EndpointsAfter) || !sameElements(f.Attachable, f.AttachableAfter) {
+	if !sets.New(f.Endpoints...).Equal(sets.New(f.EndpointsAfter...)) || !sets.New(f.Attachable...).Equal(sets.New(f.AttachableAfter...)) {
 		return refuse(ReasonIncompleteListing, "The standalone's endpoints or attachable repositories changed while looking for repositories named %s", f.Name)
 	}
 	if gap := incomplete(f); gap != "" {
@@ -198,11 +200,6 @@ func Decide(f Facts) Action {
 		return refuse(ReasonCreatePending, "An earlier create for endpoint %s may still be running", f.Name)
 	}
 	return Action{Kind: Create}
-}
-
-// sameElements reports whether a and b, which have no duplicates, hold the same elements.
-func sameElements[T comparable](a, b []T) bool {
-	return len(a) == len(b) && !slices.ContainsFunc(a, func(x T) bool { return !slices.Contains(b, x) })
 }
 
 // incomplete says how f.All may be missing what FUTO Backups failed to return, or "". The standalone gets the

@@ -18,6 +18,7 @@ import (
 	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/util/rand"
+	"k8s.io/apimachinery/pkg/util/wait"
 	"k8s.io/utils/ptr"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
@@ -29,8 +30,21 @@ const syncTimeout = 5 * time.Minute
 
 func eventually(t *testing.T, timeout time.Duration, check func() error) {
 	t.Helper()
-	if err := wait(context.Background(), timeout, check); err != nil {
+	if err := poll(context.Background(), timeout, check); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// consistently fails the test if check fails within duration.
+func consistently(t *testing.T, duration time.Duration, check func() error) {
+	t.Helper()
+	var failed error
+	_ = wait.PollUntilContextTimeout(context.Background(), time.Second, duration, true, func(context.Context) (bool, error) {
+		failed = check()
+		return failed != nil, nil
+	})
+	if failed != nil {
+		t.Fatal(failed)
 	}
 }
 

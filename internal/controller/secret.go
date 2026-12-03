@@ -3,6 +3,7 @@ package controller
 import (
 	"context"
 	"fmt"
+	"maps"
 
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/api/equality"
@@ -50,15 +51,11 @@ func (r *Reconciler) writeSecret(ctx context.Context, key types.NamespacedName, 
 	if secret.Annotations == nil {
 		secret.Annotations = map[string]string{}
 	}
-	for k, v := range annotations {
-		secret.Annotations[k] = v
-	}
+	maps.Copy(secret.Annotations, annotations)
 	if secret.Data == nil {
 		secret.Data = map[string][]byte{}
 	}
-	for k, v := range data {
-		secret.Data[k] = v
-	}
+	maps.Copy(secret.Data, data)
 	switch password := string(secret.Data[keyPassword]); {
 	case password == "":
 		secret.Data[keyPassword] = []byte(e.password)

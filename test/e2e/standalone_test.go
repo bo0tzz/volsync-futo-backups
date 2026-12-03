@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net/http"
 	"net/url"
 	"time"
@@ -17,11 +18,13 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/util/wait"
 	"k8s.io/client-go/kubernetes/scheme"
 	"k8s.io/client-go/tools/portforward"
 	"k8s.io/client-go/tools/remotecommand"
 	"k8s.io/client-go/transport/spdy"
 	"sigs.k8s.io/controller-runtime/pkg/client"
+	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
 
 	"github.com/bo0tzz/volsync-futo-backups/internal/futo"
 )
@@ -170,15 +173,11 @@ func connect(ctx context.Context) error {
 		return errors.New("the standalone returned no API key")
 	}
 	secret := &corev1.Secret{ObjectMeta: metav1.ObjectMeta{Namespace: operatorNamespace, Name: apiKeySecret}}
-	data := map[string][]byte{"api-key": []byte(created.Secret)}
-	if err := k8s.Get(ctx, client.ObjectKeyFromObject(secret), secret); apierrors.IsNotFound(err) {
-		secret.Data = data
-		return k8s.Create(ctx, secret)
-	} else if err != nil {
-		return err
-	}
-	secret.Data = data
-	return k8s.Update(ctx, secret)
+	_, err = controllerutil.CreateOrUpdate(ctx, k8s, secret, func() error {
+		secret.Data = map[string][]byte{"api-key": []byte(created.Secret)}
+		return nil
+	})
+	return err
 }
 
 // deviceLogin runs one of the standalone's device logins and approves it at the mock OIDC provider as account,
@@ -247,9 +246,7 @@ func call(ctx context.Context, method, target string, header http.Header, body, 
 	if body != nil {
 		req.Header.Set("Content-Type", "application/json")
 	}
-	for k, v := range header {
-		req.Header[k] = v
-	}
+	maps.Copy(req.Header, header)
 	resp, err := (&http.Client{Timeout: 30 * time.Second}).Do(req)
 	if err != nil {
 		return err
@@ -270,7 +267,7 @@ func call(ctx context.Context, method, target string, header http.Header, body, 
 
 // operatorReady waits until the operator's pod is ready and is the only one.
 func operatorReady(ctx context.Context) error {
-	return wait(ctx, 3*time.Minute, func() error {
+	return poll(ctx, 3*time.Minute, func() error {
 		return deploymentReady(ctx, operatorNamespace, operatorName)
 	})
 }
@@ -291,21 +288,15 @@ func deploymentReady(ctx context.Context, namespace, name string) error {
 	return nil
 }
 
-// wait polls check until it succeeds or timeout passes, and returns its last error then.
-func wait(ctx context.Context, timeout time.Duration, check func() error) error {
-	deadline := time.Now().Add(timeout)
-	for {
-		err := check()
-		if err == nil {
-			return nil
-		}
-		if time.Now().After(deadline) {
-			return err
-		}
-		select {
-		case <-ctx.Done():
-			return fmt.Errorf("%w: %w", ctx.Err(), err)
-		case <-time.After(time.Second):
-		}
+// poll polls check until it succeeds or timeout passes, and returns its last error then.
+func poll(ctx context.Context, timeout time.Duration, check func() error) error {
+	var last error
+	err := wait.PollUntilContextTimeout(ctx, time.Second, timeout, true, func(context.Context) (bool, error) {
+		last = check()
+		return last == nil, nil
+	})
+	if err != nil {
+		return fmt.Errorf("%w: %w", err, last)
 	}
+	return nil
 }
