@@ -400,11 +400,19 @@ func scale(t *testing.T, namespace, name string, replicas int32) {
 	if _, err := clientset.AppsV1().Deployments(namespace).UpdateScale(ctx, name, s, metav1.UpdateOptions{}); err != nil {
 		t.Fatal(err)
 	}
+	deployment, err := clientset.AppsV1().Deployments(namespace).Get(ctx, name, metav1.GetOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	selector, err := metav1.LabelSelectorAsSelector(deployment.Spec.Selector)
+	if err != nil {
+		t.Fatal(err)
+	}
 	eventually(t, 3*time.Minute, func() error {
 		if err := deploymentReady(ctx, namespace, name); err != nil {
 			return err
 		}
-		pods, err := clientset.CoreV1().Pods(namespace).List(ctx, metav1.ListOptions{LabelSelector: "app=" + name})
+		pods, err := clientset.CoreV1().Pods(namespace).List(ctx, metav1.ListOptions{LabelSelector: selector.String()})
 		if err != nil {
 			return err
 		}
@@ -478,7 +486,7 @@ func deleteEndpoint(t *testing.T, id string) {
 func probe(t *testing.T, name, secret string) futo.Probe {
 	t.Helper()
 	ctx := context.Background()
-	base, stop, err := forward(ctx, operatorNamespace, "app=standalone", 22677)
+	base, stop, err := forward(ctx, operatorNamespace, "app.kubernetes.io/name="+standaloneName, 22677)
 	if err != nil {
 		t.Fatal(err)
 	}

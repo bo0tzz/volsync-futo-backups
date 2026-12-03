@@ -33,6 +33,10 @@ const (
 	resticPassword    = "e2e restic password"
 	apiKeySecret      = "volsync-futo-backups-api-key"
 	resticRepository  = "rest:http://futo-backups.volsync-futo-backups.svc:22677/"
+	// The standalone and its database, as example/ names them.
+	standaloneName     = "futo-backups"
+	standaloneVolume   = "futo-backups-data"
+	standaloneDatabase = "cnpg.io/cluster=futo-backups-db"
 )
 
 var (

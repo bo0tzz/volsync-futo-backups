@@ -118,7 +118,7 @@ type standalone struct {
 }
 
 func openStandalone(ctx context.Context) (*standalone, error) {
-	base, stop, err := forward(ctx, operatorNamespace, "app=standalone", 22676)
+	base, stop, err := forward(ctx, operatorNamespace, "app.kubernetes.io/name="+standaloneName, 22676)
 	if err != nil {
 		return nil, err
 	}

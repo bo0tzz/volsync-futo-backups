@@ -14,12 +14,14 @@ Tools are pinned with [mise](https://mise.jdx.dev). After `mise install`:
   installed in.
 - `mise run test:integration` runs the controller against a local API server, with envtest, and a fake
   standalone.
-- `mise run e2e:up` creates a kind cluster with VolSync, FUTO Backups' cloud services and a standalone, and
-  installs the chart with an image built by [ko](https://ko.build) from the working tree. Run it again to
-  deploy a change. `mise run test:e2e` (which passes its arguments on to `go test`) connects the standalone to a mock account if it isn't, gives the
-  operator an API key, and backs up and restores real data, so the operator only becomes ready once the tests
-  have started. `mise run e2e:down` deletes the cluster. The cluster's kubeconfig is `.e2e/kubeconfig`. The tests
-  read only that file, and only its `kind-volsync-futo-backups-e2e` context.
+- `mise run e2e:up` creates a kind cluster with VolSync, CloudNativePG, FUTO Backups' cloud services and a
+  standalone, and installs the chart with an image built by [ko](https://ko.build) from the working tree. The
+  standalone is [example/](example), with the changes in `test/e2e/manifests/standalone`, and the cloud
+  services run at its version. Run it again to deploy a change. `mise run test:e2e` (which passes its
+  arguments on to `go test`) connects the standalone to a mock account if it isn't, gives the operator an API
+  key, and backs up and restores real data, so the operator only becomes ready once the tests have started.
+  `mise run e2e:down` deletes the cluster. The cluster's kubeconfig is `.e2e/kubeconfig`. The tests read only
+  that file, and only its `kind-volsync-futo-backups-e2e` context.
 
 There are three layers of tests:
 

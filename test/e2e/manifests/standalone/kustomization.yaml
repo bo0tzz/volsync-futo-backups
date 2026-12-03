@@ -1,0 +1,23 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: volsync-futo-backups
+resources:
+  - namespace.yaml
+  - ../../../../example
+secretGenerator:
+  - name: volsync-futo-backups-password
+    literals:
+      - password=e2e restic password
+    options:
+      disableNameSuffixHash: true
+patches:
+  # The standalone reaches the FUTO Backups services in cloud.yaml instead of FUTO's own.
+  - target:
+      kind: Deployment
+      name: futo-backups
+    patch: |-
+      - op: add
+        path: /spec/template/spec/containers/0/env/-
+        value:
+          name: YUCCA_WELL_KNOWN_URL
+          value: http://yucca-meta.futo.svc:8080/.well-known/yucca.json

@@ -25,20 +25,29 @@ k apply --server-side -k "$snapshotter/client/config/crd"
 
 helm upgrade --install volsync volsync --repo https://backube.github.io/helm-charts --version "$E2E_VOLSYNC_VERSION" \
   --kube-context "$context" --namespace volsync-system --create-namespace --wait --timeout 180s
+helm upgrade --install cnpg cloudnative-pg --repo https://cloudnative-pg.github.io/charts --version "$E2E_CNPG_VERSION" \
+  --kube-context "$context" --namespace cnpg-system --create-namespace --wait --timeout 180s
+
+# FUTO Backups' services run at the version of the standalone in the example.
+futo_version="$(sed -n 's|^ *image: ghcr.io/futo-org/backups/standalone:\([^@ ]*\).*|\1|p' example/standalone.yaml)"
+if [ -z "$futo_version" ]; then
+  echo "no standalone image in example/standalone.yaml" >&2
+  exit 1
+fi
 
 # FUTO doesn't publish its mock OIDC provider, so it's built from their source.
-futo="$workdir/backups-$E2E_FUTO_VERSION"
+futo="$workdir/backups-$futo_version"
 if [ ! -d "$futo" ]; then
-  git clone --quiet --depth 1 --branch "$E2E_FUTO_VERSION" https://github.com/futo-org/backups.git "$futo"
+  git clone --quiet --depth 1 --branch "$futo_version" https://github.com/futo-org/backups.git "$futo"
 fi
-mock_oidc="volsync-futo-backups-e2e/mock-oidc:$E2E_FUTO_VERSION"
+mock_oidc="volsync-futo-backups-e2e/mock-oidc:$futo_version"
 docker build --quiet -f "$futo/packages/mock-oidc-provider/Dockerfile" -t "$mock_oidc" "$futo" >/dev/null
 kind load docker-image --name "$cluster" "$mock_oidc"
 
-for manifest in test/e2e/manifests/cloud.yaml test/e2e/manifests/standalone.yaml; do
-  sed "s/\${FUTO_VERSION}/$E2E_FUTO_VERSION/g" "$manifest" | k apply --server-side -f -
-done
+sed "s/\${FUTO_VERSION}/$futo_version/g" test/e2e/manifests/cloud.yaml | k apply --server-side -f -
+k apply --server-side -k test/e2e/manifests/standalone
 k -n futo rollout status deployment --timeout=300s
+k -n "$namespace" wait cluster/futo-backups-db --for=condition=Ready --timeout=300s
 k -n "$namespace" rollout status deployment --timeout=300s
 
 arch="$(go env GOARCH)"

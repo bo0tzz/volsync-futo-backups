@@ -1,6 +1,9 @@
 {
   "$schema": "https://docs.renovatebot.com/renovate-schema.json",
   "extends": ["github>immich-app/.github:renovate-config"],
+  "kubernetes": {
+    "managerFilePatterns": ["/^example/.+\\.yaml$/"]
+  },
   "customManagers": [
     {
       "customType": "regex",

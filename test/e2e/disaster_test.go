@@ -243,11 +243,12 @@ func TestStandaloneReinstalled(t *testing.T) {
 func reinstallStandalone(t *testing.T) {
 	t.Helper()
 	ctx := context.Background()
-	scale(t, operatorNamespace, "standalone", 0)
-	deletePods(t, operatorNamespace, "app=standalone-db")
-	scale(t, operatorNamespace, "standalone-db", 1)
+	scale(t, operatorNamespace, standaloneName, 0)
+	if err := execIn(ctx, operatorNamespace, standaloneDatabase, "psql", "-c", "DROP DATABASE app WITH (FORCE)", "-c", "CREATE DATABASE app OWNER app"); err != nil {
+		t.Fatal(err)
+	}
 
-	pvc := &corev1.PersistentVolumeClaim{ObjectMeta: metav1.ObjectMeta{Namespace: operatorNamespace, Name: "standalone-data"}}
+	pvc := &corev1.PersistentVolumeClaim{ObjectMeta: metav1.ObjectMeta{Namespace: operatorNamespace, Name: standaloneVolume}}
 	if err := k8s.Delete(ctx, pvc); err != nil {
 		t.Fatal(err)
 	}
@@ -262,7 +263,7 @@ func reinstallStandalone(t *testing.T) {
 		return err
 	})
 	createStandaloneVolume(t)
-	scale(t, operatorNamespace, "standalone", 1)
+	scale(t, operatorNamespace, standaloneName, 1)
 }
 
 // recoverStandalone brings the standalone back, with a volume and a connection, whatever state a failed test
@@ -270,14 +271,17 @@ func reinstallStandalone(t *testing.T) {
 func recoverStandalone(t *testing.T) {
 	t.Helper()
 	ctx := context.Background()
-	scale(t, operatorNamespace, "standalone-db", 1)
-	pvc := &corev1.PersistentVolumeClaim{ObjectMeta: metav1.ObjectMeta{Namespace: operatorNamespace, Name: "standalone-data"}}
+	if err := execIn(ctx, operatorNamespace, standaloneDatabase, "sh", "-c",
+		`psql -tAc "SELECT 1 FROM pg_database WHERE datname = 'app'" | grep -q 1 || psql -c "CREATE DATABASE app OWNER app"`); err != nil {
+		t.Fatal(err)
+	}
+	pvc := &corev1.PersistentVolumeClaim{ObjectMeta: metav1.ObjectMeta{Namespace: operatorNamespace, Name: standaloneVolume}}
 	if err := k8s.Get(ctx, client.ObjectKeyFromObject(pvc), pvc); apierrors.IsNotFound(err) {
 		createStandaloneVolume(t)
 	} else if err != nil {
 		t.Fatal(err)
 	}
-	scale(t, operatorNamespace, "standalone", 1)
+	scale(t, operatorNamespace, standaloneName, 1)
 	if err := connect(ctx); err != nil {
 		t.Fatal(err)
 	}
@@ -286,7 +290,7 @@ func recoverStandalone(t *testing.T) {
 func createStandaloneVolume(t *testing.T) {
 	t.Helper()
 	create(t, &corev1.PersistentVolumeClaim{
-		ObjectMeta: metav1.ObjectMeta{Namespace: operatorNamespace, Name: "standalone-data"},
+		ObjectMeta: metav1.ObjectMeta{Namespace: operatorNamespace, Name: standaloneVolume},
 		Spec: corev1.PersistentVolumeClaimSpec{
 			AccessModes: []corev1.PersistentVolumeAccessMode{corev1.ReadWriteOnce},
 			Resources:   corev1.VolumeResourceRequirements{Requests: corev1.ResourceList{corev1.ResourceStorage: resource.MustParse("1Gi")}},
