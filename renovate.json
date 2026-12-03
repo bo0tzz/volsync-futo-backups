@@ -16,6 +16,15 @@
   ],
   "packageRules": [
     {
+      "extends": ["monorepo:kubernetes"],
+      "groupName": "kubernetes"
+    },
+    {
+      "description": "kubectl, controller-runtime and controller-tools",
+      "matchPackageNames": ["kubernetes/kubernetes", "sigs.k8s.io/controller-runtime{/,}**", "sigs.k8s.io/controller-tools{/,}**"],
+      "groupName": "kubernetes"
+    },
+    {
       "matchFileNames": [".ko.yaml"],
       "pinDigests": true
     }
