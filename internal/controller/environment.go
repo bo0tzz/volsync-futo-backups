@@ -58,7 +58,7 @@ func (e *Environment) Check(ctx context.Context) (*env, error) {
 		return nil, err
 	}
 	if password != strings.TrimSpace(password) {
-		return nil, fmt.Errorf("the repository password in secret %s has leading or trailing whitespace, which restic keeps in RESTIC_PASSWORD but trims from password files", e.PasswordSecret)
+		return nil, fmt.Errorf("the restic password in Secret %s has leading or trailing whitespace, which restic keeps in RESTIC_PASSWORD but trims from password files", e.PasswordSecret)
 	}
 	apiKey, err := e.secretValue(ctx, e.APIKeySecret, apiKeyKey)
 	if err != nil {
@@ -70,7 +70,7 @@ func (e *Environment) Check(ctx context.Context) (*env, error) {
 	if e.APIURL == "" || e.ResticURL == "" {
 		svc = &corev1.Service{}
 		if err := e.Reader.Get(ctx, types.NamespacedName{Namespace: e.Namespace, Name: e.Service}, svc); err != nil {
-			return nil, fmt.Errorf("getting the standalone's service: %w", err)
+			return nil, fmt.Errorf("getting the standalone's Service: %w", err)
 		}
 	}
 	apiURL := e.APIURL
@@ -95,7 +95,7 @@ func (e *Environment) Check(ctx context.Context) (*env, error) {
 		return nil, errors.New("restic endpoints aren't enabled on the standalone")
 	}
 	if endpoints.Port == 0 {
-		return nil, errors.New("the standalone's restic endpoint listener isn't running")
+		return nil, errors.New("the standalone's restic endpoints aren't listening")
 	}
 
 	repository := e.ResticURL
@@ -117,11 +117,11 @@ func (e *Environment) Check(ctx context.Context) (*env, error) {
 func (e *Environment) secretValue(ctx context.Context, name, key string) (string, error) {
 	var secret corev1.Secret
 	if err := e.Reader.Get(ctx, types.NamespacedName{Namespace: e.Namespace, Name: name}, &secret); err != nil {
-		return "", fmt.Errorf("getting secret %s: %w", name, err)
+		return "", fmt.Errorf("getting Secret %s: %w", name, err)
 	}
 	value := string(secret.Data[key])
 	if strings.TrimSpace(value) == "" {
-		return "", fmt.Errorf("secret %s has no %s", name, key)
+		return "", fmt.Errorf("no %s key in Secret %s", key, name)
 	}
 	return value, nil
 }

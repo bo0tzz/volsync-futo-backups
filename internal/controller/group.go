@@ -38,6 +38,17 @@ func (g *group) optedIn() bool {
 	return false
 }
 
+// describe names o with its kind.
+func describe(o client.Object) string {
+	switch o.(type) {
+	case *volsyncv1alpha1.ReplicationSource:
+		return "ReplicationSource " + o.GetName()
+	case *volsyncv1alpha1.ReplicationDestination:
+		return "ReplicationDestination " + o.GetName()
+	}
+	return o.GetName()
+}
+
 // annotation returns the value the objects set for key, if any. Objects that set it must agree.
 func (g *group) annotation(key string) (string, error) {
 	var value, from string
@@ -47,9 +58,9 @@ func (g *group) annotation(key string) (string, error) {
 			continue
 		}
 		if from != "" && v != value {
-			return "", fmt.Errorf("%s sets %s to %q, but %s sets it to %q", from, key, value, o.GetName(), v)
+			return "", fmt.Errorf("annotation %s is %q on %s, but %q on %s", key, value, from, v, describe(o))
 		}
-		value, from = v, o.GetName()
+		value, from = v, describe(o)
 	}
 	return value, nil
 }
@@ -64,7 +75,7 @@ func (g *group) endpointName(cluster, namespace, secret string) (string, error) 
 		return naming.Endpoint(cluster, namespace, secret), nil
 	}
 	if err := naming.ValidateEndpoint(override); err != nil {
-		return "", fmt.Errorf("%s: %w", AnnotationEndpointName, err)
+		return "", fmt.Errorf("annotation %s: %w", AnnotationEndpointName, err)
 	}
 	return override, nil
 }

@@ -31,7 +31,9 @@ There are three layers of tests:
 
 ## Prose in code
 
-- **Errors, events and refusals** are terse: lowercase, no trailing period. They say what's wrong.
+- **Errors and log messages** are terse: lowercase, no trailing period. They say what's wrong.
+- **Event and refusal messages** follow Kubernetes events: they start with a capital and have no trailing
+  period. Objects are named as `Kind name`, such as `Secret app-restic`.
 - **Doc comments** start with the name and say what it is or does, in one sentence. A second sentence is
   only for what a caller can't tell from the signature.
 - **Comments** say why, where the code can't. They don't narrate what the code does.

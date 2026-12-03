@@ -41,7 +41,7 @@ func (r *Reconciler) writeSecret(ctx context.Context, key types.NamespacedName, 
 			Data: data,
 		}
 		if err := r.Create(ctx, secret); err != nil {
-			return fmt.Errorf("creating secret %s: %w", key, err)
+			return fmt.Errorf("creating Secret %s: %w", key, err)
 		}
 		return nil
 	}
@@ -63,13 +63,13 @@ func (r *Reconciler) writeSecret(ctx context.Context, key types.NamespacedName, 
 	case password == "":
 		secret.Data[keyPassword] = []byte(e.password)
 	case password != e.password:
-		r.event(g, corev1.EventTypeWarning, reasonPasswordDiffers, fmt.Sprintf("secret %s keeps its RESTIC_PASSWORD, which differs from the configured password", key.Name))
+		r.event(g, corev1.EventTypeWarning, reasonPasswordDiffers, fmt.Sprintf("Secret %s keeps its RESTIC_PASSWORD, which differs from the configured restic password", key.Name))
 	}
 	if equality.Semantic.DeepEqual(secret, existing) {
 		return nil
 	}
 	if err := r.Update(ctx, secret); err != nil {
-		return fmt.Errorf("updating secret %s: %w", key, err)
+		return fmt.Errorf("updating Secret %s: %w", key, err)
 	}
 	return nil
 }

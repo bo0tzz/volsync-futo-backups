@@ -161,7 +161,7 @@ func (t *Tracker) RotationStopped(endpointID string) *decide.Refusal {
 	}
 	return &decide.Refusal{
 		Reason:  ReasonRotationStopped,
-		Message: "the listener rejected the credential from the last rotation too; check that the restic URL and the API lead to the same standalone, then restart the operator",
+		Message: "The restic endpoints rejected the credential from the last rotation too: check that the restic URL and the API URL lead to the same standalone, then restart the operator",
 	}
 }
 
@@ -175,7 +175,7 @@ func (t *Tracker) RotationLimited(endpointID string) *decide.Refusal {
 	}
 	return &decide.Refusal{
 		Reason:  ReasonRotationLimited,
-		Message: fmt.Sprintf("rotated at %s; the next rotation is allowed at %s", rot.at.Format(time.RFC3339), rot.at.Add(RotationInterval).Format(time.RFC3339)),
+		Message: fmt.Sprintf("The endpoint was rotated at %s, and can't be rotated again before %s", rot.at.Format(time.RFC3339), rot.at.Add(RotationInterval).Format(time.RFC3339)),
 	}
 }
 

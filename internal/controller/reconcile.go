@@ -102,11 +102,11 @@ func (r *Reconciler) reconcile(ctx context.Context, key types.NamespacedName, g 
 	log := ctrl.LoggerFrom(ctx)
 	name, err := g.endpointName(r.ClusterName, key.Namespace, key.Name)
 	if err != nil {
-		return ctrl.Result{}, refuse(reasonConflictingAnnotations, "%v", err)
+		return ctrl.Result{}, refuse(reasonConflictingAnnotations, "Invalid annotations: %v", err)
 	}
 	pin, err := g.annotation(AnnotationRepositoryID)
 	if err != nil {
-		return ctrl.Result{}, refuse(reasonConflictingAnnotations, "%v", err)
+		return ctrl.Result{}, refuse(reasonConflictingAnnotations, "Invalid annotations: %v", err)
 	}
 	secret, err := r.secret(ctx, key)
 	if err != nil {
@@ -121,7 +121,7 @@ func (r *Reconciler) reconcile(ctx context.Context, key types.NamespacedName, g 
 		return ctrl.Result{}, err
 	}
 	if len(writers) > 1 {
-		return ctrl.Result{}, refuse(reasonMultipleSources, "endpoint %q would be written by %d ReplicationSources: %s", name, len(writers), strings.Join(writers, ", "))
+		return ctrl.Result{}, refuse(reasonMultipleSources, "Endpoint %s would be written by %d ReplicationSources: %s", name, len(writers), strings.Join(writers, ", "))
 	}
 
 	f := decide.Facts{
@@ -162,7 +162,7 @@ func (r *Reconciler) reconcile(ctx context.Context, key types.NamespacedName, g 
 		credential = f.Held.Secret
 	case decide.Copy:
 		credential = action.Secret
-		r.event(g, corev1.EventTypeNormal, reasonCredentialCopied, fmt.Sprintf("copied the credential of endpoint %q from another secret", name))
+		r.event(g, corev1.EventTypeNormal, reasonCredentialCopied, fmt.Sprintf("Copied the credential of endpoint %s from another Secret", name))
 	case decide.Rotate:
 		c, err := e.client.RotateSecret(ctx, endpoint.ID)
 		if err != nil {
@@ -172,7 +172,7 @@ func (r *Reconciler) reconcile(ctx context.Context, key types.NamespacedName, g 
 			if futo.HasStatus(err, http.StatusServiceUnavailable) {
 				log.Info("the standalone saved the rotation but couldn't update its listener, so the new secret is lost", "endpoint", name)
 			}
-			return ctrl.Result{}, fmt.Errorf("rotating endpoint %q: %w", name, err)
+			return ctrl.Result{}, fmt.Errorf("rotating endpoint %s: %w", name, err)
 		}
 		if err := check(c, name, endpoint.RepositoryID); err != nil {
 			return ctrl.Result{}, err
@@ -181,7 +181,7 @@ func (r *Reconciler) reconcile(ctx context.Context, key types.NamespacedName, g 
 		r.Tracker.Remember(c.Endpoint.ID, c.Secret)
 		rotations.Inc()
 		log.Info("rotated endpoint", "endpoint", name)
-		r.event(g, corev1.EventTypeNormal, reasonEndpointRotated, fmt.Sprintf("rotated the secret of endpoint %q", name))
+		r.event(g, corev1.EventTypeNormal, reasonEndpointRotated, fmt.Sprintf("Rotated the secret of endpoint %s", name))
 		endpoint, credential = c.Endpoint, c.Secret
 	case decide.Attach:
 		c, err := r.create(ctx, e, name, action.RepositoryID)
@@ -190,10 +190,10 @@ func (r *Reconciler) reconcile(ctx context.Context, key types.NamespacedName, g 
 		}
 		repositoriesAttached.Inc()
 		log.Info("attached repository", "endpoint", name, "repository", action.RepositoryID)
-		r.event(g, corev1.EventTypeNormal, reasonRepositoryAttached, fmt.Sprintf("created endpoint %q for existing repository %s", name, action.RepositoryID))
+		r.event(g, corev1.EventTypeNormal, reasonRepositoryAttached, fmt.Sprintf("Created endpoint %s for existing repository %s", name, action.RepositoryID))
 		endpoint, credential = c.Endpoint, c.Secret
 	case decide.Create:
-		note := fmt.Sprintf("creating endpoint %q with a new, empty repository, as none is named %q", name, name)
+		note := fmt.Sprintf("Creating endpoint %s with a new, empty repository, as none is named %s", name, name)
 		if err := r.warnNow(ctx, g, "Create", reasonCreatingRepository, note); err != nil {
 			return ctrl.Result{}, err
 		}
@@ -203,7 +203,7 @@ func (r *Reconciler) reconcile(ctx context.Context, key types.NamespacedName, g 
 			return ctrl.Result{}, err
 		}
 		log.Info("created repository", "endpoint", name, "repository", c.Endpoint.RepositoryID)
-		r.event(g, corev1.EventTypeNormal, reasonRepositoryCreated, fmt.Sprintf("created endpoint %q with new repository %s", name, c.Endpoint.RepositoryID))
+		r.event(g, corev1.EventTypeNormal, reasonRepositoryCreated, fmt.Sprintf("Created endpoint %s with new repository %s", name, c.Endpoint.RepositoryID))
 		endpoint, credential = c.Endpoint, c.Secret
 	case decide.Refuse:
 		return ctrl.Result{}, refuse(action.Refusal.Reason, "%s", action.Refusal.Message)
@@ -219,7 +219,7 @@ func (r *Reconciler) reconcile(ctx context.Context, key types.NamespacedName, g 
 	status := StatusReady
 	if probe == futo.ProbeRepositoryGone {
 		status = reasonRepositoryGone
-		r.event(g, corev1.EventTypeWarning, reasonRepositoryGone, fmt.Sprintf("repository %s of endpoint %q no longer exists", endpoint.RepositoryID, name))
+		r.event(g, corev1.EventTypeWarning, reasonRepositoryGone, fmt.Sprintf("Repository %s of endpoint %s no longer exists", endpoint.RepositoryID, name))
 	}
 	if err := r.writeSecret(ctx, key, secret, g, e, endpoint, credential, status); err != nil {
 		return ctrl.Result{}, err
@@ -254,7 +254,7 @@ func lookup(ctx context.Context, c *futo.Client, f decide.Facts) (decide.Action,
 			return action, nil
 		}
 		if err != nil {
-			return decide.Action{}, fmt.Errorf("looking for the repository of endpoint %q: %w", f.Name, err)
+			return decide.Action{}, fmt.Errorf("looking for the repository of endpoint %s: %w", f.Name, err)
 		}
 	}
 }
@@ -266,7 +266,7 @@ func (r *Reconciler) create(ctx context.Context, e *env, name, repositoryID stri
 		if futo.OutcomeUnknown(err) {
 			r.Tracker.CreateUnknown(name)
 		}
-		return nil, fmt.Errorf("creating endpoint %q: %w", name, err)
+		return nil, fmt.Errorf("creating endpoint %s: %w", name, err)
 	}
 	if err := check(c, name, repositoryID); err != nil {
 		return nil, err
@@ -278,7 +278,7 @@ func (r *Reconciler) create(ctx context.Context, e *env, name, repositoryID stri
 // check checks that the standalone answered for the endpoint asked for.
 func check(c *futo.Credential, name, repositoryID string) error {
 	if c.Endpoint.Name != name || (repositoryID != "" && c.Endpoint.RepositoryID != repositoryID) {
-		return fmt.Errorf("asked for endpoint %q on repository %q, got %q on %q", name, repositoryID, c.Endpoint.Name, c.Endpoint.RepositoryID)
+		return fmt.Errorf("asked for endpoint %s on repository %s, got %s on %s", name, repositoryID, c.Endpoint.Name, c.Endpoint.RepositoryID)
 	}
 	return nil
 }
@@ -289,7 +289,7 @@ func (r *Reconciler) secret(ctx context.Context, key types.NamespacedName) (*cor
 	err := r.Get(ctx, key, &secret)
 	if err == nil {
 		if secret.Labels[LabelManagedBy] != ManagedBy {
-			return nil, refuse(reasonSecretNotManaged, "secret %s exists without label %s=%s", key.Name, LabelManagedBy, ManagedBy)
+			return nil, refuse(reasonSecretNotManaged, "Secret %s exists without label %s=%s", key.Name, LabelManagedBy, ManagedBy)
 		}
 		return &secret, nil
 	}
@@ -305,9 +305,9 @@ func (r *Reconciler) secret(ctx context.Context, key types.NamespacedName) (*cor
 	case err != nil:
 		return nil, err
 	case meta.Labels[LabelManagedBy] == ManagedBy:
-		return nil, fmt.Errorf("secret %s isn't cached yet", key)
+		return nil, fmt.Errorf("waiting for the cache to have Secret %s", key)
 	default:
-		return nil, refuse(reasonSecretNotManaged, "secret %s exists without label %s=%s", key.Name, LabelManagedBy, ManagedBy)
+		return nil, refuse(reasonSecretNotManaged, "Secret %s exists without label %s=%s", key.Name, LabelManagedBy, ManagedBy)
 	}
 }
 

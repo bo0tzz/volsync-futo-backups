@@ -30,14 +30,14 @@ func main() {
 	flag.StringVar(&metricsAddr, "metrics-bind-address", ":8080", "The address the metrics endpoint binds to.")
 	flag.StringVar(&probeAddr, "health-probe-bind-address", ":8081", "The address the probe endpoint binds to.")
 	flag.BoolVar(&leaderElect, "leader-elect", true, "Enable leader election for controller manager.")
-	flag.StringVar(&opts.ClusterName, "cluster-name", "", "First part of every endpoint name; unique among the clusters using one FUTO Backups account. Required.")
-	flag.StringVar(&opts.PasswordSecret, "password-secret", "volsync-futo-backups-password", "Secret whose password key is the repository password for every repository.")
-	flag.StringVar(&opts.APIKeySecret, "api-key-secret", "volsync-futo-backups-api-key", "Secret whose api-key key is the standalone's API key.")
+	flag.StringVar(&opts.ClusterName, "cluster-name", "", "The cluster's name, which starts every endpoint name. It must be unique among the clusters that use one FUTO Backups account, and stay the same when the cluster is rebuilt. Required.")
+	flag.StringVar(&opts.PasswordSecret, "password-secret", "volsync-futo-backups-password", "The name of the Secret, in the operator's namespace, whose password key holds the restic password of every repository.")
+	flag.StringVar(&opts.APIKeySecret, "api-key-secret", "volsync-futo-backups-api-key", "The name of the Secret, in the operator's namespace, whose api-key key holds the standalone's API key.")
 	flag.StringVar(&opts.Service, "service", "futo-backups", "The name of the Service, in the operator's namespace, that the standalone is found through, by its ports named api and restic.")
-	flag.StringVar(&opts.APIURL, "api-url", "", "The standalone API's base URL, instead of the one found through --service.")
-	flag.StringVar(&opts.ResticURL, "restic-url", "", "RESTIC_REPOSITORY for every Secret, instead of the one found through --service.")
-	flag.DurationVar(&opts.ResyncPeriod, "resync-period", 5*time.Minute, "How often each Secret's credential is checked, and the longest wait before retrying a failure.")
-	flag.DurationVar(&createHoldOff, "create-hold-off", track.CreateHoldOff, "How long no repository is created after the operator starts, or for an endpoint name after a create whose outcome is unknown. Only lower it in tests.")
+	flag.StringVar(&opts.APIURL, "api-url", "", "The base URL of the standalone's API. Overrides the one found through --service.")
+	flag.StringVar(&opts.ResticURL, "restic-url", "", "The RESTIC_REPOSITORY that reaches the standalone's restic endpoints, written to every Secret. Overrides the one found through --service.")
+	flag.DurationVar(&opts.ResyncPeriod, "resync-period", 5*time.Minute, "The period at which each Secret's credential is checked. It is also the longest backoff before a failed Secret is retried.")
+	flag.DurationVar(&createHoldOff, "create-hold-off", track.CreateHoldOff, "The duration after startup during which no repository is created, and after a create whose outcome is unknown during which none is created with that endpoint name. Lower it only in tests.")
 	logOpts := zap.Options{}
 	logOpts.BindFlags(flag.CommandLine)
 	flag.Parse()
@@ -55,8 +55,12 @@ func main() {
 			os.Exit(1)
 		}
 	}
-	if opts.ResyncPeriod <= 0 || createHoldOff <= 0 {
-		log.Error(errors.New("must be positive"), "invalid --resync-period or --create-hold-off")
+	if opts.ResyncPeriod <= 0 {
+		log.Error(errors.New("must be positive"), "invalid --resync-period")
+		os.Exit(1)
+	}
+	if createHoldOff <= 0 {
+		log.Error(errors.New("must be positive"), "invalid --create-hold-off")
 		os.Exit(1)
 	}
 	opts.Namespace = os.Getenv("RUNTIME_NAMESPACE")

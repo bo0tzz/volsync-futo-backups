@@ -4,6 +4,7 @@ package decide
 import (
 	"fmt"
 	"slices"
+	"strings"
 
 	"github.com/bo0tzz/volsync-futo-backups/internal/futo"
 )
@@ -124,7 +125,7 @@ func Decide(f Facts) Action {
 	if pinned == "" {
 		pinned = f.RecordedRepository
 	} else if f.RecordedRepository != "" && f.RecordedRepository != pinned {
-		return refuse(ReasonConflictingPins, "the annotation pins repository %s but the Secret was written for repository %s", pinned, f.RecordedRepository)
+		return refuse(ReasonConflictingPins, "The repository-id annotation pins repository %s, but the Secret was written for repository %s", pinned, f.RecordedRepository)
 	}
 
 	if i := slices.IndexFunc(f.Endpoints, func(e futo.Endpoint) bool { return e.Name == f.Name }); i >= 0 {
@@ -133,7 +134,7 @@ func Decide(f Facts) Action {
 
 	if pinned != "" {
 		if i := slices.IndexFunc(f.Endpoints, func(e futo.Endpoint) bool { return e.RepositoryID == pinned }); i >= 0 {
-			return refuse(ReasonServedElsewhere, "repository %s is served by endpoint %q, not %q", pinned, f.Endpoints[i].Name, f.Name)
+			return refuse(ReasonServedElsewhere, "Repository %s is served by endpoint %s, not %s", pinned, f.Endpoints[i].Name, f.Name)
 		}
 	}
 
@@ -144,7 +145,7 @@ func Decide(f Facts) Action {
 	if pinned != "" {
 		i := slices.IndexFunc(f.Attachable, func(r futo.Repository) bool { return r.ID == pinned })
 		if i < 0 {
-			return refuse(ReasonRepositoryNotFound, "repository %s isn't in the account, or can't be served", pinned)
+			return refuse(ReasonRepositoryNotFound, "Repository %s isn't in the account, or can't be served", pinned)
 		}
 		return attach(f, f.Attachable[i])
 	}
@@ -156,10 +157,10 @@ func Decide(f Facts) Action {
 		}
 	}
 	if len(candidates) > 1 {
-		return refuse(ReasonAmbiguousRepository, "%d repositories are named %q", len(candidates), f.Name)
+		return refuse(ReasonAmbiguousRepository, "%d repositories are named %s", len(candidates), f.Name)
 	}
 	if len(candidates) == 0 && !f.HasSource {
-		return refuse(ReasonRestoreOnly, "no repository named %q, and only ReplicationDestinations name this Secret", f.Name)
+		return refuse(ReasonRestoreOnly, "No repository is named %s, and only ReplicationDestinations name this Secret", f.Name)
 	}
 
 	if f.All == nil {
@@ -172,10 +173,10 @@ func Decide(f Facts) Action {
 		return Action{Kind: NeedEndpointsAfter}
 	}
 	if !sameElements(f.Endpoints, f.EndpointsAfter) || !sameElements(f.Attachable, f.AttachableAfter) {
-		return refuse(ReasonIncompleteListing, "the instance's endpoints or attachable repositories changed while looking for repositories named %q", f.Name)
+		return refuse(ReasonIncompleteListing, "The standalone's endpoints or attachable repositories changed while looking for repositories named %s", f.Name)
 	}
 	if gap := incomplete(f); gap != "" {
-		return refuse(ReasonIncompleteListing, "the repository list %s, so it can't show which repositories are named %q", gap, f.Name)
+		return refuse(ReasonIncompleteListing, "The repository list %s, so it can't show which repositories are named %s", gap, f.Name)
 	}
 	var named []string
 	for _, repo := range f.All {
@@ -186,15 +187,15 @@ func Decide(f Facts) Action {
 
 	if len(candidates) == 1 {
 		if len(named) != 1 || named[0] != candidates[0].ID {
-			return refuse(ReasonAmbiguousRepository, "the repositories named %q are %v, and only %s can be attached", f.Name, named, candidates[0].ID)
+			return refuse(ReasonAmbiguousRepository, "The repositories named %s are %s, and only %s can be attached", f.Name, strings.Join(named, ", "), candidates[0].ID)
 		}
 		return attach(f, candidates[0])
 	}
 	if len(named) > 0 {
-		return refuse(ReasonNameTaken, "a repository named %q exists but can't be attached; another endpoint or this instance's own backups use it", f.Name)
+		return refuse(ReasonNameTaken, "A repository named %s exists but can't be attached: another endpoint or the standalone's own backups use it", f.Name)
 	}
 	if f.CreateHeldOff || f.NewRepositoriesHeldOff {
-		return refuse(ReasonCreatePending, "an earlier create for %q may still be running", f.Name)
+		return refuse(ReasonCreatePending, "An earlier create for endpoint %s may still be running", f.Name)
 	}
 	return Action{Kind: Create}
 }
@@ -221,7 +222,7 @@ func incomplete(f Facts) string {
 		return fmt.Sprintf("has repository %s only from the standalone's database", f.All[i].ID)
 	}
 	if len(f.All) == 0 && (len(f.Endpoints) > 0 || len(f.Attachable) > 0) {
-		return "has nothing from FUTO Backups, although the instance has endpoints or attachable repositories"
+		return "has nothing from FUTO Backups, although the standalone has endpoints or attachable repositories"
 	}
 	for _, repo := range f.Attachable {
 		if !slices.ContainsFunc(f.All, func(r futo.Repository) bool { return r.ID == repo.ID }) {
@@ -233,20 +234,20 @@ func incomplete(f Facts) string {
 
 func attach(f Facts, repo futo.Repository) Action {
 	if f.HasSource && repo.AppendOnly {
-		return refuse(ReasonAppendOnly, "repository %s is append-only, which a ReplicationSource can't prune", repo.ID)
+		return refuse(ReasonAppendOnly, "Repository %s is append-only, so a ReplicationSource can't prune it", repo.ID)
 	}
 	if f.CreateHeldOff {
-		return refuse(ReasonCreatePending, "an earlier create for %q may still be running", f.Name)
+		return refuse(ReasonCreatePending, "An earlier create for endpoint %s may still be running", f.Name)
 	}
 	return Action{Kind: Attach, RepositoryID: repo.ID}
 }
 
 func decideExisting(f Facts, endpoint futo.Endpoint, pinned string) Action {
 	if pinned != "" && endpoint.RepositoryID != pinned {
-		return refuse(ReasonEndpointReplaced, "endpoint %q serves repository %s, not %s", endpoint.Name, endpoint.RepositoryID, pinned)
+		return refuse(ReasonEndpointReplaced, "Endpoint %s serves repository %s, not %s", endpoint.Name, endpoint.RepositoryID, pinned)
 	}
 	if f.HasSource && endpoint.AppendOnly {
-		return refuse(ReasonAppendOnly, "endpoint %q is append-only, which a ReplicationSource can't prune", endpoint.Name)
+		return refuse(ReasonAppendOnly, "Endpoint %s is append-only, so a ReplicationSource can't prune it", endpoint.Name)
 	}
 	if f.Held != nil && f.Held.EndpointID == endpoint.ID && !f.Held.Wrong {
 		return Action{Kind: Keep, Endpoint: endpoint}
