@@ -33,7 +33,7 @@ func main() {
 	flag.StringVar(&opts.ClusterName, "cluster-name", "", "First part of every endpoint name; unique among the clusters using one FUTO Backups account. Required.")
 	flag.StringVar(&opts.PasswordSecret, "password-secret", "volsync-futo-backups-password", "Secret whose password key is the repository password for every repository.")
 	flag.StringVar(&opts.APIKeySecret, "api-key-secret", "volsync-futo-backups-api-key", "Secret whose api-key key is the standalone's API key.")
-	flag.StringVar(&opts.Service, "service", "futo-backups", "Service that exposes the standalone.")
+	flag.StringVar(&opts.Service, "service", "futo-backups", "The name of the Service, in the operator's namespace, that the standalone is found through, by its ports named api and restic.")
 	flag.StringVar(&opts.APIURL, "api-url", "", "The standalone API's base URL, instead of the one found through --service.")
 	flag.StringVar(&opts.ResticURL, "restic-url", "", "RESTIC_REPOSITORY for every Secret, instead of the one found through --service.")
 	flag.DurationVar(&opts.ResyncPeriod, "resync-period", 5*time.Minute, "How often each Secret's credential is checked, and the longest wait before retrying a failure.")

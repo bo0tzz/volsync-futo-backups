@@ -7,7 +7,8 @@ clusterName: ""
 passwordSecret: volsync-futo-backups-password
 # apiKeySecret names a Secret in the release namespace whose `api-key` key is the standalone's API key.
 apiKeySecret: volsync-futo-backups-api-key
-# service names the standalone's Service in the release namespace.
+# service names the Service in the release namespace that the standalone is found through, by its ports named
+# `api` and `restic`.
 service: futo-backups
 # apiUrl and resticUrl override what's found through the Service.
 apiUrl: ""

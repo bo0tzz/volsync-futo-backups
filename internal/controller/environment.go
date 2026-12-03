@@ -100,7 +100,7 @@ func (e *Environment) Check(ctx context.Context) (*env, error) {
 
 	repository := e.ResticURL
 	if repository == "" {
-		if repository, err = discover.ResticRepository(svc, endpoints.Port); err != nil {
+		if repository, err = discover.ResticRepository(svc); err != nil {
 			return nil, err
 		}
 	}

@@ -263,7 +263,7 @@ The operator runs in the standalone's namespace.
 | `--cluster-name` | required | First part of every endpoint name |
 | `--password-secret` | `volsync-futo-backups-password` | Secret in the operator's namespace whose `password` key is the repository password for every repository |
 | `--api-key-secret` | `volsync-futo-backups-api-key` | Secret in the operator's namespace whose `api-key` key is the standalone's API key |
-| `--service` | `futo-backups` | Service in the operator's namespace that exposes the standalone |
+| `--service` | `futo-backups` | Service in the operator's namespace that exposes the standalone, with ports named `api` and `restic` |
 | `--api-url` | from `--service` | Overrides the API's base URL |
 | `--restic-url` | from `--service` | Overrides `RESTIC_REPOSITORY`. Must be `rest:http://` or `rest:https://` with no user or password: restic ignores `RESTIC_REST_USERNAME` and `RESTIC_REST_PASSWORD` when the URL has them, so every mover would use the same endpoint |
 | `--resync-period` | `5m` | How often each Secret's credential is checked, and the longest wait before retrying a failure |
@@ -283,10 +283,10 @@ Changing it means adding the new password to every repository with `restic key a
 
 ### Finding the standalone
 
-Without overrides, both URLs come from the Service. The API is the Service port whose `port` or numeric
-`targetPort` is 22676. The restic URL is `rest:http://<service>.<namespace>.svc:<port>/`, with the Service
-port whose `port` or numeric `targetPort` is the `port` the API reports. The URL needs the full name
-because movers run in other namespaces. `publicUrl` is ignored: it's for clients outside the cluster.
+Without overrides, both URLs come from the Service's TCP ports named `api` and `restic`. The API URL is
+`http://<service>.<namespace>.svc:<api port>`, and the restic URL is
+`rest:http://<service>.<namespace>.svc:<restic port>/`. The URL needs the full name because movers run in
+other namespaces. `publicUrl` is ignored: it's for clients outside the cluster.
 
 Before writing any Secret, the operator checks the restic URL with a request without credentials, which
 must get a 401 with the restic realm. The readiness probe fails while the configuration or the standalone
