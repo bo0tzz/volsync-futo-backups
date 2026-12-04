@@ -15,6 +15,11 @@ if ! kind get clusters | grep -qx "$cluster"; then
 fi
 kind export kubeconfig --name "$cluster"
 
+# The operator builds while the rest is installed.
+KO_DOCKER_REPO=kind.local/volsync-futo-backups KIND_CLUSTER_NAME="$cluster" \
+  ko build --bare --platform "linux/$(go env GOARCH)" ./cmd/operator >"$workdir/operator-image" &
+build=$!
+
 # VolSync watches VolumeSnapshots, so it needs their CRDs even though the tests copy volumes directly.
 snapshotter="$workdir/external-snapshotter-$E2E_SNAPSHOTTER_VERSION"
 if [ ! -d "$snapshotter" ]; then
@@ -51,12 +56,11 @@ k -n futo rollout status deployment --timeout=300s
 k -n "$namespace" wait cluster/futo-backups-db --for=condition=Ready --timeout=300s
 k -n "$namespace" rollout status deployment --timeout=300s
 
-arch="$(go env GOARCH)"
-image="$(KO_DOCKER_REPO=kind.local/volsync-futo-backups KIND_CLUSTER_NAME="$cluster" \
-  ko build --bare --platform "linux/$arch" ./cmd/operator)"
+wait "$build"
+image="$(<"$workdir/operator-image")"
 # The operator isn't ready until the tests connect the standalone and write its API key, so this doesn't wait.
 helm upgrade --install volsync-futo-backups charts/volsync-futo-backups --kube-context "$context" \
   --namespace "$namespace" \
   --set clusterName=e2e \
   --set image.repository="${image%:*}" --set image.tag="${image##*:}" --set image.pullPolicy=Never \
-  --set-json 'extraArgs=["--create-hold-off=20s","--resync-period=30s"]'
+  --set-json 'extraArgs=["--create-hold-off=10s","--resync-period=10s"]'

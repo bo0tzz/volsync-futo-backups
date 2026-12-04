@@ -15,6 +15,7 @@ import (
 
 // TestBackupAndRestore backs up a volume through a new repository and restores it into another.
 func TestBackupAndRestore(t *testing.T) {
+	t.Parallel()
 	ns := newNamespace(t)
 	claim(t, ns, "data")
 	writeFile(t, ns, "data", "first")
@@ -54,6 +55,7 @@ func TestBackupAndRestore(t *testing.T) {
 // TestSecretIsRecreated deletes a working Secret: the operator writes it again for the same endpoint, and
 // backups and restores go on.
 func TestSecretIsRecreated(t *testing.T) {
+	t.Parallel()
 	ns := newNamespace(t)
 	claim(t, ns, "data")
 	writeFile(t, ns, "data", "before")
@@ -99,6 +101,7 @@ func TestSecretIsRecreated(t *testing.T) {
 
 // TestRestoreOnlyNeverCreates checks that a ReplicationDestination alone never gets a new repository.
 func TestRestoreOnlyNeverCreates(t *testing.T) {
+	t.Parallel()
 	ns := newNamespace(t)
 	claim(t, ns, "restored")
 	destination(t, ns, "restore", "restored", "data-restic")
